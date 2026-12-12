@@ -12,6 +12,16 @@ function ns.Print(fmt, ...)
     print(ns.PREFIX .. " " .. fmt:format(...))
 end
 
+-- Runs fn, and if it hits an error, says so in chat with the file and line.
+-- Some UIs hide the game's error popups, so without this a broken click looks
+-- like nothing happened.
+function ns.Try(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then
+        ns.Print("|cffff6666Something went wrong:|r %s", tostring(err))
+    end
+end
+
 ---------------------------------------------------------------------------
 -- Reading quest data
 ---------------------------------------------------------------------------
@@ -119,8 +129,10 @@ local function PrintLastCompares()
 end
 
 local function PrintHelp()
-    ns.Print("commands:")
-    print("  /wfm - show your completed quest count")
+    ns.Print("commands (everything is also in the window):")
+    print("  /wfm - open or close the window")
+    print("  /wfm count - show your completed quest count")
+    print("  /wfm minimap - show or hide the minimap button")
     print("  /wfm with - compare with your target (must be in your group)")
     print("  /wfm with <name> - compare with a group member by name")
     print("  /wfm last - show your saved compares")
@@ -138,6 +150,7 @@ frame:SetScript("OnEvent", function(self, event)
         InitDB()
         ns.ready = true
         UpdateAndPrintCount()
+        ns.UI.Setup()
         if not ns.Comm then
             ns.Print("AceComm wasn't found, so comparing is turned off. Is Questie enabled?")
         end
@@ -150,7 +163,13 @@ end)
 
 SLASH_WAITFORME1 = "/wfm"
 SLASH_WAITFORME2 = "/waitforme"
+local HandleSlash -- defined below
+
 SlashCmdList["WAITFORME"] = function(msg)
+    ns.Try(HandleSlash, msg)
+end
+
+HandleSlash = function(msg)
     if not ns.ready then
         ns.Print("not ready yet, try again after login finishes.")
         return
@@ -160,10 +179,13 @@ SlashCmdList["WAITFORME"] = function(msg)
     cmd = cmd:lower()
 
     if cmd == "" then
-        UpdateAndPrintCount()
-        ns.Print("Type /wfm help for commands.")
+        ns.UI.Toggle()
     elseif cmd == "help" then
         PrintHelp()
+    elseif cmd == "count" then
+        UpdateAndPrintCount()
+    elseif cmd == "minimap" then
+        ns.UI.ToggleMinimapButton()
     elseif cmd == "last" then
         PrintLastCompares()
     elseif cmd == "with" or cmd == "cancel" then

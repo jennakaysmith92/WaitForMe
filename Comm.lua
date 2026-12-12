@@ -1,13 +1,16 @@
 -- Wait For Me: talking to your partner's copy of the addon.
 --
 -- How a compare works:
---   1. You type /wfm with <name>. Your addon sends them a hidden "REQ".
---   2. Their addon shows a popup. If they accept, it sends "ACC" and their quest data.
+--   1. You click a name in the window (or type /wfm with <name>). Your addon sends them a hidden "REQ".
+--   2. Their addon answers "SEEN" right away, so you know they have Wait For Me.
+--      If no "SEEN" comes back within a few seconds, they probably don't have it.
+--      Their addon shows a popup. If they accept, it sends "ACC" and their quest data.
 --   3. When your addon gets "ACC", it sends your quest data back.
 --   4. Once each side has sent its data and received the other's, the result is saved.
 --
--- Messages are invisible addon whispers, never chat. AceComm (loaded by Questie)
--- splits big messages into pieces and paces them so the game doesn't drop them.
+-- Messages are invisible addon whispers, never chat. AceComm splits big messages
+-- into pieces and paces them so the game doesn't drop them. For now we borrow
+-- Questie's copy of AceComm through LibStub; later the addon will ship its own.
 
 local addonName, ns = ...
 
@@ -18,21 +21,30 @@ if not AceComm then
 end
 
 local COMM_PREFIX = "WaitForMe"    -- the game allows at most 16 characters
-local PROTOCOL = "1"               -- bump when the message format changes
+local PROTOCOL = "2"               -- bump when the message format changes (2 added "SEEN")
+local SEEN_TIMEOUT = 10            -- seconds to wait for proof the partner has the addon
 local REQUEST_TIMEOUT = 60         -- seconds to wait for the partner to accept
+local POPUP_TIMEOUT = REQUEST_TIMEOUT - 5 -- the popup closes before the asker gives up
 local DATA_TIMEOUT = 120           -- seconds to wait for the quest lists to arrive
 
 local Comm = {}
 AceComm:Embed(Comm)
 ns.Comm = Comm
 
+-- The last way a compare ended ("finished", "timed out", ...), shown in the window.
+Comm.lastResult = nil
+
 -- The compare in progress, or nil. Only one at a time.
---   partner  - the other player's name
---   waiting  - true while our accept popup is showing
---   sentData - true once we've sent our quest data
---   mine     - our quest data, as sent
---   theirs   - their quest data, once received
---   timer    - gives up if the partner goes quiet
+--   partner   - the other player's name
+--   seen      - true once their addon has answered our request
+--   waiting   - true while our accept popup is showing
+--   sentData  - true once we've started sending our quest data
+--   sending   - true until the last piece of our data has gone out
+--   bytesSent, bytesTotal - how far along our send is (for the progress bar)
+--   mine      - our quest data, as sent
+--   theirs    - their quest data, once received
+--   timer     - gives up if the partner goes quiet
+--   deadline, duration - when the current wait runs out (for the countdown)
 local session
 
 ---------------------------------------------------------------------------
@@ -76,9 +88,13 @@ local function DecodeIDs(text)
 end
 
 -- Every message is: kind <tab> protocol version <tab> payload
-local function Send(target, kind, payload, priority)
+-- onProgress, if given, is called as pieces go out: onProgress(bytesSent, bytesTotal)
+local function Send(target, kind, payload, priority, onProgress)
     local text = kind .. "\t" .. PROTOCOL .. "\t" .. (payload or "")
-    Comm:SendCommMessage(COMM_PREFIX, text, "WHISPER", target, priority or "NORMAL")
+    local callback = onProgress and function(_, sent, total)
+        onProgress(sent, total)
+    end
+    Comm:SendCommMessage(COMM_PREFIX, text, "WHISPER", target, priority or "NORMAL", callback)
 end
 
 local function EndSession()
@@ -88,16 +104,33 @@ local function EndSession()
     session = nil
 end
 
+-- Ends the compare and remembers why, so the window can show it.
+-- Prints to chat too, unless quiet is true.
+local function Finish(message, quiet)
+    EndSession()
+    Comm.lastResult = message
+    if not quiet then
+        ns.Print(message)
+    end
+end
+
+-- Remembers when the current wait runs out, so the window can count down.
+local function SetDeadline(seconds)
+    session.deadline = GetTime() + seconds
+    session.duration = seconds
+end
+
 -- (Re)starts the give-up timer for the current session.
 local function StartTimer(seconds, message)
     if session.timer then
         session.timer:Cancel()
     end
+    SetDeadline(seconds)
     local current = session
     session.timer = C_Timer.NewTimer(seconds, function()
         if session == current then
-            session = nil
-            ns.Print(message)
+            session.timer = nil
+            Finish(message)
         end
     end)
 end
@@ -108,9 +141,21 @@ local function SendMyData()
         accepted = ns.GetAcceptedQuestIDs(),
     }
     session.sentData = true
+    session.sending = true
+    session.bytesSent = 0
+    local current = session
     Send(session.partner, "DATA",
         EncodeIDs(session.mine.completed) .. "\t" .. EncodeIDs(session.mine.accepted),
-        "BULK")
+        "BULK",
+        function(sent, total)
+            if session ~= current then
+                return -- this compare already ended
+            end
+            session.bytesSent, session.bytesTotal = sent, total
+            if sent >= total then
+                session.sending = false
+            end
+        end)
 end
 
 -- Saves the result once both sides have their data.
@@ -119,11 +164,47 @@ local function TryFinish()
         return
     end
     local partner, mine, theirs = session.partner, session.mine, session.theirs
-    EndSession()
     ns.SaveCompare(partner, mine, theirs)
-    ns.Print("Compare with %s finished. You: %d completed, %d accepted. %s: %d completed, %d accepted.",
+    Finish(("Compare with %s finished. You: %d completed, %d accepted. %s: %d completed, %d accepted."):format(
         partner, #mine.completed, #mine.accepted,
-        partner, #theirs.completed, #theirs.accepted)
+        partner, #theirs.completed, #theirs.accepted))
+end
+
+---------------------------------------------------------------------------
+-- What's happening right now (the window reads this to draw itself)
+---------------------------------------------------------------------------
+
+-- Returns nil when no compare is running. Otherwise a table:
+--   phase     - "checking" (making sure they have Wait For Me)
+--               "asking"  (waiting for them to accept)
+--               "answer"  (they asked us; our popup is showing)
+--               "sending" (our quest list is going out)
+--               "waiting" (ours is sent; waiting for theirs)
+--   partner   - their name
+--   remaining, duration - seconds left in the current wait, and its full length
+--   sent, total - bytes of our quest list sent so far (only while sending)
+function Comm.GetStatus()
+    if not session then
+        return nil
+    end
+    local status = {
+        partner = session.partner,
+        duration = session.duration,
+        remaining = session.deadline and math.max(0, session.deadline - GetTime()),
+    }
+    if session.waiting then
+        status.phase = "answer"
+    elseif not session.sentData and not session.seen then
+        status.phase = "checking"
+    elseif not session.sentData then
+        status.phase = "asking"
+    elseif session.sending then
+        status.phase = "sending"
+        status.sent, status.total = session.bytesSent, session.bytesTotal
+    else
+        status.phase = "waiting"
+    end
+    return status
 end
 
 ---------------------------------------------------------------------------
@@ -145,15 +226,20 @@ function Comm.DeclineRequest(requester)
     if not (session and session.waiting and session.partner == requester) then
         return
     end
-    EndSession()
+    Finish(("You declined %s's compare."):format(requester), true)
     Send(requester, "DEC", nil, "ALERT")
 end
 
+local function SecondsLeftText(seconds)
+    return ("%d seconds left"):format(math.max(0, math.ceil(seconds)))
+end
+
 StaticPopupDialogs["WAITFORME_REQUEST"] = {
-    text = "%s wants to compare quests with you using Wait For Me.",
+    -- The first %s is the name, the second is the countdown.
+    text = "%s wants to compare quests with you using Wait For Me.\n\n%s",
     button1 = ACCEPT,
     button2 = DECLINE,
-    timeout = REQUEST_TIMEOUT - 5, -- close before the asker gives up
+    timeout = POPUP_TIMEOUT,
     whileDead = true,
     hideOnEscape = true,
     preferredIndex = 3,
@@ -164,15 +250,23 @@ StaticPopupDialogs["WAITFORME_REQUEST"] = {
     OnCancel = function(self, requester)
         Comm.DeclineRequest(requester)
     end,
+    -- Updates the countdown line every frame while the popup is open.
+    OnUpdate = function(self)
+        local text = self.text or self.Text
+        if text and session and session.waiting and session.deadline then
+            text:SetFormattedText(StaticPopupDialogs["WAITFORME_REQUEST"].text,
+                self.data or "", SecondsLeftText(session.deadline - GetTime()))
+        end
+    end,
 }
 
 ---------------------------------------------------------------------------
--- Starting and cancelling (called from /wfm)
+-- Starting and cancelling (called from the window and /wfm)
 ---------------------------------------------------------------------------
 
 function Comm.StartCompare(name)
     if session then
-        ns.Print("A compare with %s is already in progress. Type /wfm cancel to stop it.", session.partner)
+        ns.Print("A compare with %s is already in progress. Cancel it first.", session.partner)
         return
     end
 
@@ -180,7 +274,7 @@ function Comm.StartCompare(name)
         if UnitExists("target") and UnitIsPlayer("target") then
             name = GetUnitName("target", true)
         else
-            ns.Print("Target a group member, or type /wfm with <name>.")
+            ns.Print("Target a group member first.")
             return
         end
     end
@@ -195,11 +289,12 @@ function Comm.StartCompare(name)
         return
     end
 
+    Comm.lastResult = nil
     session = { partner = partner, sentData = false }
-    StartTimer(REQUEST_TIMEOUT,
-        ("No answer from %s. They may not have Wait For Me, or they didn't accept."):format(partner))
+    StartTimer(SEEN_TIMEOUT,
+        ("%s didn't answer. They probably don't have Wait For Me installed, or have an older version."):format(partner))
     Send(partner, "REQ", nil, "ALERT")
-    ns.Print("Asked %s to compare quests. Waiting for them to accept...", partner)
+    ns.Print("Asking %s to compare quests...", partner)
 end
 
 function Comm.Cancel()
@@ -208,10 +303,9 @@ function Comm.Cancel()
         return
     end
     local partner = session.partner
-    EndSession()
+    Finish(("Compare with %s cancelled."):format(partner))
     StaticPopup_Hide("WAITFORME_REQUEST")
     Send(partner, "DEC", nil, "ALERT")
-    ns.Print("Compare with %s cancelled.", partner)
 end
 
 ---------------------------------------------------------------------------
@@ -241,8 +335,11 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
             Send(sender, "BUSY", nil, "ALERT")
             return
         end
+        Send(sender, "SEEN", nil, "ALERT")
+        Comm.lastResult = nil
         session = { partner = sender, waiting = true, sentData = false }
-        if not StaticPopup_Show("WAITFORME_REQUEST", sender, nil, sender) then
+        SetDeadline(POPUP_TIMEOUT)
+        if not StaticPopup_Show("WAITFORME_REQUEST", sender, SecondsLeftText(POPUP_TIMEOUT), sender) then
             -- The game couldn't show the popup (too many already open).
             EndSession()
             Send(sender, "DEC", nil, "ALERT")
@@ -255,7 +352,15 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
         return
     end
 
-    if kind == "ACC" then
+    if kind == "SEEN" then
+        if session.seen or session.sentData then
+            return
+        end
+        session.seen = true
+        StartTimer(REQUEST_TIMEOUT,
+            ("%s didn't accept the compare in time."):format(sender))
+        ns.Print("%s has Wait For Me. Waiting for them to accept...", sender)
+    elseif kind == "ACC" then
         if session.sentData then
             return
         end
@@ -264,12 +369,10 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
         StartTimer(DATA_TIMEOUT, ("Compare with %s timed out before their quest list arrived."):format(sender))
         TryFinish()
     elseif kind == "DEC" then
+        Finish(("%s declined or cancelled the compare."):format(sender))
         StaticPopup_Hide("WAITFORME_REQUEST")
-        EndSession()
-        ns.Print("%s declined or cancelled the compare.", sender)
     elseif kind == "BUSY" then
-        EndSession()
-        ns.Print("%s is busy with another compare. Try again in a minute.", sender)
+        Finish(("%s is busy with another compare. Try again in a minute."):format(sender))
     elseif kind == "DATA" then
         if session.waiting then
             return -- we haven't accepted yet
