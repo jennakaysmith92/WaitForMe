@@ -1,7 +1,7 @@
--- QuestCompare: talking to your partner's copy of the addon.
+-- Wait For Me: talking to your partner's copy of the addon.
 --
 -- How a compare works:
---   1. You type /qcompare with <name>. Your addon sends them a hidden "REQ".
+--   1. You type /wfm with <name>. Your addon sends them a hidden "REQ".
 --   2. Their addon shows a popup. If they accept, it sends "ACC" and their quest data.
 --   3. When your addon gets "ACC", it sends your quest data back.
 --   4. Once each side has sent its data and received the other's, the result is saved.
@@ -13,11 +13,11 @@ local addonName, ns = ...
 
 local AceComm = LibStub and LibStub("AceComm-3.0", true)
 if not AceComm then
-    -- QuestCompare.lua tells the player at login that comparing is off.
+    -- WaitForMe.lua tells the player at login that comparing is off.
     return
 end
 
-local COMM_PREFIX = "QuestCompare" -- the game allows at most 16 characters
+local COMM_PREFIX = "WaitForMe"    -- the game allows at most 16 characters
 local PROTOCOL = "1"               -- bump when the message format changes
 local REQUEST_TIMEOUT = 60         -- seconds to wait for the partner to accept
 local DATA_TIMEOUT = 120           -- seconds to wait for the quest lists to arrive
@@ -149,8 +149,8 @@ function Comm.DeclineRequest(requester)
     Send(requester, "DEC", nil, "ALERT")
 end
 
-StaticPopupDialogs["QUESTCOMPARE_REQUEST"] = {
-    text = "%s wants to compare quests with you using QuestCompare.",
+StaticPopupDialogs["WAITFORME_REQUEST"] = {
+    text = "%s wants to compare quests with you using Wait For Me.",
     button1 = ACCEPT,
     button2 = DECLINE,
     timeout = REQUEST_TIMEOUT - 5, -- close before the asker gives up
@@ -167,12 +167,12 @@ StaticPopupDialogs["QUESTCOMPARE_REQUEST"] = {
 }
 
 ---------------------------------------------------------------------------
--- Starting and cancelling (called from /qcompare)
+-- Starting and cancelling (called from /wfm)
 ---------------------------------------------------------------------------
 
 function Comm.StartCompare(name)
     if session then
-        ns.Print("A compare with %s is already in progress. Type /qcompare cancel to stop it.", session.partner)
+        ns.Print("A compare with %s is already in progress. Type /wfm cancel to stop it.", session.partner)
         return
     end
 
@@ -180,7 +180,7 @@ function Comm.StartCompare(name)
         if UnitExists("target") and UnitIsPlayer("target") then
             name = GetUnitName("target", true)
         else
-            ns.Print("Target a group member, or type /qcompare with <name>.")
+            ns.Print("Target a group member, or type /wfm with <name>.")
             return
         end
     end
@@ -197,7 +197,7 @@ function Comm.StartCompare(name)
 
     session = { partner = partner, sentData = false }
     StartTimer(REQUEST_TIMEOUT,
-        ("No answer from %s. They may not have QuestCompare, or they didn't accept."):format(partner))
+        ("No answer from %s. They may not have Wait For Me, or they didn't accept."):format(partner))
     Send(partner, "REQ", nil, "ALERT")
     ns.Print("Asked %s to compare quests. Waiting for them to accept...", partner)
 end
@@ -209,7 +209,7 @@ function Comm.Cancel()
     end
     local partner = session.partner
     EndSession()
-    StaticPopup_Hide("QUESTCOMPARE_REQUEST")
+    StaticPopup_Hide("WAITFORME_REQUEST")
     Send(partner, "DEC", nil, "ALERT")
     ns.Print("Compare with %s cancelled.", partner)
 end
@@ -227,7 +227,7 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
 
     if version ~= PROTOCOL then
         if kind == "REQ" or kind == "ACC" then
-            ns.Print("%s has a different version of QuestCompare. You both need the same version to compare.", sender)
+            ns.Print("%s has a different version of Wait For Me. You both need the same version to compare.", sender)
         end
         return
     end
@@ -242,7 +242,7 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
             return
         end
         session = { partner = sender, waiting = true, sentData = false }
-        if not StaticPopup_Show("QUESTCOMPARE_REQUEST", sender, nil, sender) then
+        if not StaticPopup_Show("WAITFORME_REQUEST", sender, nil, sender) then
             -- The game couldn't show the popup (too many already open).
             EndSession()
             Send(sender, "DEC", nil, "ALERT")
@@ -264,7 +264,7 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
         StartTimer(DATA_TIMEOUT, ("Compare with %s timed out before their quest list arrived."):format(sender))
         TryFinish()
     elseif kind == "DEC" then
-        StaticPopup_Hide("QUESTCOMPARE_REQUEST")
+        StaticPopup_Hide("WAITFORME_REQUEST")
         EndSession()
         ns.Print("%s declined or cancelled the compare.", sender)
     elseif kind == "BUSY" then

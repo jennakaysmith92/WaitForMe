@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Wait For Me
+## Notes: Compare quests with a party member and see what you need to catch up.
+## Author: Savvy
+## Version: 0.1.0
+## SavedVariables: WaitForMeDB
+## Dependencies: Questie
+
+WaitForMe.lua
+Comm.lua

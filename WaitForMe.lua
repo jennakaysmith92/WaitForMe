@@ -1,13 +1,13 @@
--- QuestCompare: compare completed and accepted quests with a party member.
+-- Wait For Me: compare completed and accepted quests with a party member.
 -- Read-only: this addon only reads quest data, sends hidden addon messages to a
 -- partner who accepted a compare, and writes to its own saved table.
 
 local addonName, ns = ...
 
-ns.PREFIX = "|cff66ccffQuestCompare:|r"
+ns.PREFIX = "|cff66ccffWait For Me:|r"
 ns.ready = false
 
--- Prints a message to chat with the light blue "QuestCompare:" prefix.
+-- Prints a message to chat with the light blue "Wait For Me:" prefix.
 function ns.Print(fmt, ...)
     print(ns.PREFIX .. " " .. fmt:format(...))
 end
@@ -77,17 +77,17 @@ end
 ---------------------------------------------------------------------------
 
 local function InitDB()
-    QuestCompareDB = QuestCompareDB or {}
-    QuestCompareDB.characters = QuestCompareDB.characters or {}
+    WaitForMeDB = WaitForMeDB or {}
+    WaitForMeDB.characters = WaitForMeDB.characters or {}
     -- compares[yourCharacter][partner] = { time, mine, theirs }
-    QuestCompareDB.compares = QuestCompareDB.compares or {}
+    WaitForMeDB.compares = WaitForMeDB.compares or {}
 end
 
 -- Stores the result of a finished compare for the current character.
 function ns.SaveCompare(partner, mine, theirs)
     local me = UnitName("player")
-    QuestCompareDB.compares[me] = QuestCompareDB.compares[me] or {}
-    QuestCompareDB.compares[me][partner] = {
+    WaitForMeDB.compares[me] = WaitForMeDB.compares[me] or {}
+    WaitForMeDB.compares[me][partner] = {
         time = time(),
         mine = mine,
         theirs = theirs,
@@ -100,12 +100,12 @@ local function UpdateAndPrintCount()
         return
     end
     local count = #ns.GetCompletedQuestIDs()
-    QuestCompareDB.characters[name] = count
+    WaitForMeDB.characters[name] = count
     ns.Print("%s has completed %d quests.", name, count)
 end
 
 local function PrintLastCompares()
-    local mine = QuestCompareDB.compares[UnitName("player")]
+    local mine = WaitForMeDB.compares[UnitName("player")]
     if not mine or not next(mine) then
         ns.Print("No compares saved for this character yet.")
         return
@@ -120,11 +120,11 @@ end
 
 local function PrintHelp()
     ns.Print("commands:")
-    print("  /qcompare - show your completed quest count")
-    print("  /qcompare with - compare with your target (must be in your group)")
-    print("  /qcompare with <name> - compare with a group member by name")
-    print("  /qcompare last - show your saved compares")
-    print("  /qcompare cancel - stop a compare in progress")
+    print("  /wfm - show your completed quest count")
+    print("  /wfm with - compare with your target (must be in your group)")
+    print("  /wfm with <name> - compare with a group member by name")
+    print("  /wfm last - show your saved compares")
+    print("  /wfm cancel - stop a compare in progress")
 end
 
 ---------------------------------------------------------------------------
@@ -145,11 +145,12 @@ frame:SetScript("OnEvent", function(self, event)
 end)
 
 ---------------------------------------------------------------------------
--- Slash command: /qcompare
+-- Slash commands: /wfm, with /waitforme as a longer backup
 ---------------------------------------------------------------------------
 
-SLASH_QUESTCOMPARE1 = "/qcompare"
-SlashCmdList["QUESTCOMPARE"] = function(msg)
+SLASH_WAITFORME1 = "/wfm"
+SLASH_WAITFORME2 = "/waitforme"
+SlashCmdList["WAITFORME"] = function(msg)
     if not ns.ready then
         ns.Print("not ready yet, try again after login finishes.")
         return
@@ -160,7 +161,7 @@ SlashCmdList["QUESTCOMPARE"] = function(msg)
 
     if cmd == "" then
         UpdateAndPrintCount()
-        ns.Print("Type /qcompare help for commands.")
+        ns.Print("Type /wfm help for commands.")
     elseif cmd == "help" then
         PrintHelp()
     elseif cmd == "last" then
@@ -174,6 +175,6 @@ SlashCmdList["QUESTCOMPARE"] = function(msg)
             ns.Comm.Cancel()
         end
     else
-        ns.Print("Unknown command. Type /qcompare help.")
+        ns.Print("Unknown command. Type /wfm help.")
     end
 end
