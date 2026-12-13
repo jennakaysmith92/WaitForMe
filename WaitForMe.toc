@@ -10,4 +10,6 @@ WaitForMe.lua
 QuestData.lua
 Compare.lua
 Comm.lua
+Skin.lua
 UI.lua
+ListPage.lua

@@ -53,11 +53,12 @@ end
 -- The quest log never has this many lines; the loop stops at the first empty one.
 local MAX_QUEST_LOG_LINES = 100
 
--- Returns a sorted list of the quest IDs currently in this character's quest log.
+-- Returns two sorted lists of quest IDs from this character's quest log:
+-- every quest in it, and the ones whose objectives are done (ready to turn in).
 function ns.GetAcceptedQuestIDs()
-    local ids = {}
+    local ids, ready = {}, {}
     for i = 1, MAX_QUEST_LOG_LINES do
-        local isHeader, questID
+        local isHeader, questID, isComplete
         if C_QuestLog and C_QuestLog.GetInfo then
             local info = C_QuestLog.GetInfo(i)
             if not info then
@@ -65,21 +66,120 @@ function ns.GetAcceptedQuestIDs()
             end
             isHeader, questID = info.isHeader, info.questID
         elseif GetQuestLogTitle then
-            local title, _, _, header, _, _, _, id = GetQuestLogTitle(i)
+            local title, _, _, header, _, complete, _, id = GetQuestLogTitle(i)
             if not title then
                 break
             end
-            isHeader, questID = header, id
+            -- complete is 1 when ready to turn in, -1 when failed
+            isHeader, questID, isComplete = header, id, complete == 1
         else
             break
         end
         -- Zone headers are lines in the log too; skip them.
         if not isHeader and questID and questID > 0 then
             ids[#ids + 1] = questID
+            if C_QuestLog and C_QuestLog.IsComplete then
+                isComplete = C_QuestLog.IsComplete(questID)
+            end
+            if isComplete then
+                ready[#ready + 1] = questID
+            end
         end
     end
     table.sort(ids)
-    return ids
+    table.sort(ready)
+    return ids, ready
+end
+
+---------------------------------------------------------------------------
+-- Sharing quests (the one thing the addon does in the game, and only on a click)
+---------------------------------------------------------------------------
+
+-- Returns the quest log line number of a quest, or nil if it isn't in your log.
+local function FindLogIndex(questID)
+    if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
+        return C_QuestLog.GetLogIndexForQuestID(questID)
+    end
+    for i = 1, MAX_QUEST_LOG_LINES do
+        local title, _, _, _, _, _, _, id = GetQuestLogTitle(i)
+        if not title then
+            break
+        end
+        if id == questID then
+            return i
+        end
+    end
+    return nil
+end
+
+-- True if the game allows this quest in your log to be shared. Some quests
+-- (escorts, some event quests) can never be shared.
+function ns.IsQuestShareable(questID)
+    if C_QuestLog and C_QuestLog.IsPushableQuest then
+        local ok, pushable = pcall(C_QuestLog.IsPushableQuest, questID)
+        if ok then
+            return pushable and true or false
+        end
+    end
+    -- Older way: select the quest in the log, then ask about the selected one.
+    local index = FindLogIndex(questID)
+    if index and SelectQuestLogEntry and GetQuestLogPushable then
+        SelectQuestLogEntry(index)
+        return GetQuestLogPushable() and true or false
+    end
+    return true -- can't tell; let the game decide when you click Share
+end
+
+-- Shares a quest from your log with your group, like the quest log's Share button.
+function ns.ShareQuest(questID, name)
+    local index = FindLogIndex(questID)
+    if not index then
+        ns.Print("%s isn't in your quest log anymore.", name or "That quest")
+        return
+    end
+    if SelectQuestLogEntry then
+        SelectQuestLogEntry(index)
+    end
+    QuestLogPushQuest(index)
+    ns.lastShared = { id = questID, time = GetTime() }
+    ns.Print("Sharing %s with your group.", name or "the quest")
+end
+
+-- When someone accepts a quest you just shared, the game says so in chat
+-- ("Bob has accepted your quest."). We note it in your saved compare with them,
+-- so the quest leaves your Share section without comparing again.
+local SHARE_ACCEPTED_WINDOW = 30 -- seconds after sharing that an accept counts
+local acceptedPattern = ERR_QUEST_PUSH_ACCEPTED_S
+    and "^" .. ERR_QUEST_PUSH_ACCEPTED_S:gsub("([%.%-%+%*%?%[%]%^%$%(%)])", "%%%1"):gsub("%%s", "(.+)") .. "$"
+
+local function OnSystemMessage(message)
+    local shared = ns.lastShared
+    if not (acceptedPattern and shared and GetTime() - shared.time < SHARE_ACCEPTED_WINDOW) then
+        return
+    end
+    local who = message:match(acceptedPattern)
+    local compares = who and WaitForMeDB.compares[UnitName("player")]
+    local saved = compares and compares[Ambiguate(who, "none")]
+    if saved then
+        table.insert(saved.theirs.accepted, shared.id)
+        if ns.UI then
+            ns.Try(ns.UI.RenderList)
+        end
+    end
+end
+
+-- Returns the unit ("party1", "raid4", ...) of the group member with this name, or nil.
+function ns.FindGroupUnit(name)
+    local inRaid = IsInRaid()
+    local count = inRaid and GetNumGroupMembers() or GetNumSubgroupMembers()
+    for i = 1, count do
+        local unit = (inRaid and "raid" or "party") .. i
+        local full = GetUnitName(unit, true)
+        if full and Ambiguate(full, "none") == name then
+            return unit
+        end
+    end
+    return nil
 end
 
 ---------------------------------------------------------------------------
@@ -148,8 +248,13 @@ end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("PLAYER_LOGIN")
-frame:SetScript("OnEvent", function(self, event)
-    if event == "PLAYER_LOGIN" then
+frame:RegisterEvent("CHAT_MSG_SYSTEM")
+frame:SetScript("OnEvent", function(self, event, message)
+    if event == "CHAT_MSG_SYSTEM" then
+        if ns.ready then
+            ns.Try(OnSystemMessage, message)
+        end
+    elseif event == "PLAYER_LOGIN" then
         InitDB()
         ns.ready = true
         UpdateAndPrintCount()

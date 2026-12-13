@@ -21,7 +21,8 @@ if not AceComm then
 end
 
 local COMM_PREFIX = "WaitForMe"    -- the game allows at most 16 characters
-local PROTOCOL = "2"               -- bump when the message format changes (2 added "SEEN")
+local PROTOCOL = "3"               -- bump when the message format changes
+                                   -- (2 added "SEEN", 3 marks quests ready to turn in)
 local SEEN_TIMEOUT = 10            -- seconds to wait for proof the partner has the addon
 local REQUEST_TIMEOUT = 60         -- seconds to wait for the partner to accept
 local POPUP_TIMEOUT = REQUEST_TIMEOUT - 5 -- the popup closes before the asker gives up
@@ -88,6 +89,32 @@ local function DecodeIDs(text)
     return ids
 end
 
+-- Quest log IDs, with an "r" after the ones ready to turn in: "120,456r,789"
+local function EncodeLog(ids, ready)
+    local readySet = {}
+    for _, id in ipairs(ready) do
+        readySet[id] = true
+    end
+    local parts = {}
+    for i, id in ipairs(ids) do
+        parts[i] = readySet[id] and (id .. "r") or tostring(id)
+    end
+    return table.concat(parts, ",")
+end
+
+-- Reads EncodeLog's text back into two lists: all IDs, and the ready ones.
+local function DecodeLog(text)
+    local ids, ready = {}, {}
+    for id, mark in (text or ""):gmatch("(%d+)(r?)") do
+        id = tonumber(id)
+        ids[#ids + 1] = id
+        if mark == "r" then
+            ready[#ready + 1] = id
+        end
+    end
+    return ids, ready
+end
+
 -- Every message is: kind <tab> protocol version <tab> payload
 -- onProgress, if given, is called as pieces go out: onProgress(bytesSent, bytesTotal)
 local function Send(target, kind, payload, priority, onProgress)
@@ -137,16 +164,18 @@ local function StartTimer(seconds, message)
 end
 
 local function SendMyData()
+    local accepted, ready = ns.GetAcceptedQuestIDs()
     session.mine = {
         completed = ns.GetCompletedQuestIDs(),
-        accepted = ns.GetAcceptedQuestIDs(),
+        accepted = accepted,
+        ready = ready,
     }
     session.sentData = true
     session.sending = true
     session.bytesSent = 0
     local current = session
     Send(session.partner, "DATA",
-        EncodeIDs(session.mine.completed) .. "\t" .. EncodeIDs(session.mine.accepted),
+        EncodeIDs(session.mine.completed) .. "\t" .. EncodeLog(accepted, ready),
         "BULK",
         function(sent, total)
             if session ~= current then
@@ -386,9 +415,11 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
         if session.waiting then
             return -- we haven't accepted yet
         end
+        local accepted, ready = DecodeLog(part2)
         session.theirs = {
             completed = DecodeIDs(part1),
-            accepted = DecodeIDs(part2),
+            accepted = accepted,
+            ready = ready,
         }
         TryFinish()
     end

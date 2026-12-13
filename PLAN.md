@@ -8,7 +8,7 @@ Wait For Me (short name: wfm) is a WoW Forever addon for the player who has fall
 - **Author:** Savvy. The CurseForge account is `_Savvy_`.
 - **Data source:** Questie, read while the game is running. Questie is a required dependency **for now**. We plan to stop relying on Questie soon. All Questie lookups will go through one file, so switching data sources later only changes that file.
 - **Libraries:** For now we use the copies Questie loads (AceComm, plus LibDBIcon and LibDataBroker for the minimap button), fetched only through LibStub. When we drop Questie we'll bundle our own copies (through the packager's `.pkgmeta`). No code changes needed.
-- **Read-only:** The addon never changes anything in the game. It reads quest data, sends hidden addon messages to a partner who accepted, and writes only its own saved data (`WaitForMeDB`).
+- **Read-only, except when you click:** The addon reads quest data, sends hidden addon messages to a partner who accepted, and writes only its own saved data (`WaitForMeDB`). The one game action it takes is sharing a quest, and only when you click its Share button (the same thing as the quest log's Share button).
 - **No commands needed:** Everything should be reachable from a minimap button and windows. Slash commands are only a backup.
 - **Visible waiting:** Show a countdown while waiting for the partner, and a progress bar while lists send.
 
@@ -23,14 +23,28 @@ Wait For Me (short name: wfm) is a WoW Forever addon for the player who has fall
 1. **Done.** Handshake and quest list exchange (`Comm.lua`). Tested solo: the request times out cleanly with no partner. Not yet tested with two players.
 2. **Done (solo).** Not yet tested with two players. Minimap button (`UI.lua`), small window with a button per party member (or "Compare with my target" in a raid), countdown and progress bar, and a countdown on the accept popup. `/wfm` now opens the window; the count moved to `/wfm count`.
 3. **Built, testing.** Tabs across the top: "Compare", then one per partner. Each partner tab has "You need" and "They need" lists, grouped by zone (dungeons after zones), with hidden quests and quests your race or class can't do left out. Quest info comes from `QuestData.lua`, the only file that reads Questie's data. Your side is read live, so turned-in quests drop off by themselves.
-4. Progress tracking: remember the list as it was at the compare, show "x of N done" per zone and overall, a "Compare again" button that merges new items in. Ticking off is automatic on turn-in, never by hand.
+   **3a, built, testing:** "My catch-up list" with level range boxes, Filters panel, Hide on zone headings, chain steps and prerequisite notes (`ListPage.lua`). **3b, built, testing:** a "Share with [them]" section at the top of their tab: quests in your log they haven't done or taken, each with ✓ can share / ✗ reason (can't be shared, race or class, missing prerequisite, level, not in your group) and a Share button. When they accept, the game's "has accepted your quest" message takes it off the list.
+
+   **Feedback from the first test (2026-12-12):**
+   - **Partner tab = two lists:** "My catch-up list" (the main one) and "Share with [them]": only quests in *your* log that they haven't done.
+   - **Shareable marker** on each quest in your log: can it be shared, and can they accept it (prerequisites from their completed list, level, race/class)? Plus a **Share button** right in the list.
+   - **Chains:** steps with the same name are numbered (step 1, step 2...), following the prerequisites. When a quest has a clear prerequisite you haven't done, say which one.
+   - **Level range** at the top: two editable boxes, by default from 6 below your level up to the highest level you could normally pick up. You can type any number (e.g. 2). It replaces a separate "hide grey quests" option.
+   - **Filters:** by type (zones, dungeons, professions, class, events and special including Camping, PvP), with professions off by default. A hide button on each zone heading. Keep settings few and obvious.
+4. **"My list" tab** (decided 2026-12-12): one saved list built two ways, both at once:
+   - an **"Add to my list"** button on each person's tab adds everything from that person;
+   - a small **"+"** on any quest pins just that quest.
+   When a quest comes from more than one person, it shows all of them ("from Divinley, Bob"). Progress: "x of N done" per zone and overall, a "Compare again" button that merges new items in. Ticking off is automatic on turn-in, never by hand.
 5. List window grouped by zone and dungeon, with progress bars.
 6. Failed-share detection, adding prerequisite chains to the list.
 7. Map: TomTom arrow if installed, otherwise our own pin; a map view showing only list quests.
+   **Started 2026-12-12:** each quest row has a **Go** button (only with TomTom) that points the arrow at the quest giver, your next objective, or the turn-in, whichever you need. An **Info** button opens Questie's details for the quest, for now; later we'll show the info in our own window. A **search box** narrows the lists by quest or zone name.
 8. CurseForge prep: bundled libraries, license, description.
 
 ## Later
-- Replace the placeholder pocket watch minimap icon with a better look.
+- Appearance options (the flat look from `Skin.lua` came first, 2026-12-12): let players pick the accent color, background opacity, and whether to follow EllesmereUI's accent. All colors are already in `Skin.colors`.
+- Level range settings: let players choose and save how many levels below and above their own level the list covers (e.g. 3 below to 8 above), so the range keeps following them as they level. Today the boxes save fixed numbers, and the default is 6 below to 5 above.
+- ~~Replace the placeholder pocket watch minimap icon.~~ Done 2026-12-12: her waving-hand icon, `Media/WaitForMe_icon.tga` (large PNG beside it for the README).
 - Edit the chat and window messages (shorter, friendlier wording).
 
 ## Things to check in game
