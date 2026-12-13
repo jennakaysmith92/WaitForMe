@@ -2,7 +2,8 @@
 ## Title: Wait For Me
 ## Notes: Compare quests with a party member and see what you need to catch up.
 ## Author: Savvy
-## Version: 0.1.0
+## Version: @project-version@
+## IconTexture: Interface\AddOns\WaitForMe\Media\WaitForMe_icon
 ## SavedVariables: WaitForMeDB
 ## Dependencies: Questie
 

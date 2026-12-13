@@ -1,0 +1,12 @@
+# Settings for the BigWigs packager, which builds the release zip.
+# See .github/workflows/release.yml for when it runs.
+
+# The folder name inside the zip (the game needs it to match the .toc name).
+package-as: WaitForMe
+
+# Files that stay on GitHub but don't go into the zip players download.
+# (Hidden files and folders like .git and .github are left out automatically.)
+ignore:
+  - PLAN.md
+  - README.md
+  - Media/WaitForMe_icon_preview_large.png
