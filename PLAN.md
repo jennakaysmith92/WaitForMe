@@ -22,8 +22,8 @@ Wait For Me (short name: wfm) is a WoW Forever addon for the player who has fall
 ## Steps
 1. **Done.** Handshake and quest list exchange (`Comm.lua`). Tested solo: the request times out cleanly with no partner. Not yet tested with two players.
 2. **Done (solo).** Not yet tested with two players. Minimap button (`UI.lua`), small window with a button per party member (or "Compare with my target" in a raid), countdown and progress bar, and a countdown on the accept popup. `/wfm` now opens the window; the count moved to `/wfm count`.
-3. Comparison table.
-4. Saved to-do list, merging new items in and ticking quests off on turn-in.
+3. **Built, testing.** Tabs across the top: "Compare", then one per partner. Each partner tab has "You need" and "They need" lists, grouped by zone (dungeons after zones), with hidden quests and quests your race or class can't do left out. Quest info comes from `QuestData.lua`, the only file that reads Questie's data. Your side is read live, so turned-in quests drop off by themselves.
+4. Progress tracking: remember the list as it was at the compare, show "x of N done" per zone and overall, a "Compare again" button that merges new items in. Ticking off is automatic on turn-in, never by hand.
 5. List window grouped by zone and dungeon, with progress bars.
 6. Failed-share detection, adding prerequisite chains to the list.
 7. Map: TomTom arrow if installed, otherwise our own pin; a map view showing only list quests.

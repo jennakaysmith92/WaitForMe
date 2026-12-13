@@ -7,5 +7,7 @@
 ## Dependencies: Questie
 
 WaitForMe.lua
+QuestData.lua
+Compare.lua
 Comm.lua
 UI.lua

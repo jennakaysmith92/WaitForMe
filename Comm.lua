@@ -56,7 +56,8 @@ local function Normalize(name)
     return name and Ambiguate(name, "none")
 end
 
--- Returns the proper name of a group member matching `name`, or nil.
+-- Returns the proper name of a group member matching `name` and their unit
+-- ("party1", "raid7", ...), or nil.
 local function FindGroupMember(name)
     if not name or name == "" then
         return nil
@@ -69,7 +70,7 @@ local function FindGroupMember(name)
         local full = GetUnitName(unit, true)
         local short = UnitName(unit)
         if full and (Normalize(full):lower() == wanted or (short and short:lower() == wanted)) then
-            return Normalize(full)
+            return Normalize(full), unit
         end
     end
     return nil
@@ -164,10 +165,18 @@ local function TryFinish()
         return
     end
     local partner, mine, theirs = session.partner, session.mine, session.theirs
-    ns.SaveCompare(partner, mine, theirs)
-    Finish(("Compare with %s finished. You: %d completed, %d accepted. %s: %d completed, %d accepted."):format(
-        partner, #mine.completed, #mine.accepted,
-        partner, #theirs.completed, #theirs.accepted))
+    -- Their race and class let us leave out quests they can't do.
+    local race, class
+    local _, unit = FindGroupMember(partner)
+    if unit then
+        race = select(3, UnitRace(unit))
+        class = select(3, UnitClass(unit))
+    end
+    ns.SaveCompare(partner, mine, theirs, race, class)
+    Finish(("Compare with %s finished. Your lists are in the Wait For Me window."):format(partner))
+    if ns.UI then
+        ns.Try(ns.UI.ShowPartner, partner)
+    end
 end
 
 ---------------------------------------------------------------------------

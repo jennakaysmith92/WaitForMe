@@ -89,18 +89,21 @@ end
 local function InitDB()
     WaitForMeDB = WaitForMeDB or {}
     WaitForMeDB.characters = WaitForMeDB.characters or {}
-    -- compares[yourCharacter][partner] = { time, mine, theirs }
+    -- compares[yourCharacter][partner] = { time, mine, theirs, race, class }
     WaitForMeDB.compares = WaitForMeDB.compares or {}
 end
 
 -- Stores the result of a finished compare for the current character.
-function ns.SaveCompare(partner, mine, theirs)
+-- race and class are the partner's race and class IDs (nil if unknown).
+function ns.SaveCompare(partner, mine, theirs, race, class)
     local me = UnitName("player")
     WaitForMeDB.compares[me] = WaitForMeDB.compares[me] or {}
     WaitForMeDB.compares[me][partner] = {
         time = time(),
         mine = mine,
         theirs = theirs,
+        race = race,
+        class = class,
     }
 end
 
