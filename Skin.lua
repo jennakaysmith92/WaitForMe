@@ -222,10 +222,44 @@ function Skin.Tab(parent, label, onClick)
         Skin.Color(text, selected and "text" or "muted")
     end
 
-    -- The tab's width follows its text.
+    -- A small "x" on the right of the tab, for closing it. Hidden unless the tab
+    -- is closable; clicking it calls tab.onClose (not the tab's own click).
+    local close = CreateFrame("Button", nil, tab)
+    close:SetSize(16, 16)
+    close:SetPoint("RIGHT", -4, 1)
+    local closeText = close:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    closeText:SetPoint("CENTER")
+    closeText:SetText("×")
+    Skin.Color(closeText, "muted")
+    close:SetScript("OnEnter", function()
+        Skin.Color(closeText, "text")
+        hover:Show()
+    end)
+    close:SetScript("OnLeave", function()
+        Skin.Color(closeText, "muted")
+        if not tab:IsMouseOver() then
+            hover:Hide()
+        end
+    end)
+    close:SetScript("OnClick", function()
+        if tab.onClose then
+            ns.Try(tab.onClose, tab)
+        end
+    end)
+    close:Hide()
+
+    -- The tab's width follows its text (plus room for the "x" if it has one).
     function tab:SetLabel(newLabel)
         self:SetText(newLabel)
-        self:SetWidth(math.max(60, text:GetStringWidth() + 24))
+        local closeRoom = close:IsShown() and 14 or 0
+        text:ClearAllPoints()
+        text:SetPoint("CENTER", -closeRoom / 2, 1)
+        self:SetWidth(math.max(60, text:GetStringWidth() + 24 + closeRoom))
+    end
+
+    -- Turns the "x" on or off. Call before SetLabel so the width fits.
+    function tab:SetClosable(closable)
+        close:SetShown(closable)
     end
 
     tab:SetScript("OnEnter", function()

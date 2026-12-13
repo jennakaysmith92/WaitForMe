@@ -374,6 +374,14 @@ function Compare.GetSaved(partner)
     return mine and mine[partner]
 end
 
+-- Deletes the saved compare with `partner` for this character.
+function Compare.Forget(partner)
+    local mine = WaitForMeDB.compares[UnitName("player")]
+    if mine then
+        mine[partner] = nil
+    end
+end
+
 -- Returns the names of everyone this character has compared with, A to Z.
 function Compare.GetPartners()
     local names = {}

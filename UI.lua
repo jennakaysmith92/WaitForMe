@@ -261,9 +261,13 @@ local function RefreshTabs()
                 UI.selected = self.partner
                 UI.ShowPage()
             end)
+            tab.onClose = function(self)
+                UI.ClosePartner(self.partner)
+            end
             f.tabs[i] = tab
         end
         tab.partner = (i > 1) and label or nil
+        tab:SetClosable(tab.partner ~= nil) -- every tab but Compare can be closed
         tab:SetLabel(label)
         tab:ClearAllPoints()
         tab:SetPoint("TOPLEFT", x, -30)
@@ -275,6 +279,20 @@ local function RefreshTabs()
     for i = #labels + 1, #f.tabs do
         f.tabs[i]:Hide()
     end
+end
+
+-- Closes a person's tab by forgetting your saved compare with them.
+-- Comparing with them again brings the tab back.
+function UI.ClosePartner(partner)
+    if not partner then
+        return
+    end
+    ns.Compare.Forget(partner)
+    if UI.selected == partner then
+        UI.selected = nil -- back to the Compare tab
+    end
+    ns.Print(("Closed %s's tab. Compare with them again any time to bring it back."):format(partner))
+    UI.ShowPage()
 end
 
 -- Shows the page for the selected tab.
