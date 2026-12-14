@@ -83,7 +83,7 @@ if api_key:
     for v in versions:
         if v["name"] == game_version:
             game_version_id = v["id"]
-            print(f" found {game_version}: id {v['id']}, type {v['gamveVersionTypeID']}")
+            print(f" found {game_version}: id {v['id']}, type {v['gameVersionTypeID']}")
 
 else:
     print(" no CF_API_KEY, so skipping the CurseForge lookup")
