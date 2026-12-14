@@ -8,6 +8,14 @@
 ## X-Curse-Project-ID: 1871510
 ## Dependencies: Questie
 
+# Shared libraries, bundled in Libs (see Libs/README.md for their sources and licenses)
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.xml
+Libs\AceComm-3.0\AceComm-3.0.xml
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\lib.xml
+
+# Wait For Me itself
 WaitForMe.lua
 QuestData.lua
 Compare.lua

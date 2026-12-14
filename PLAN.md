@@ -44,7 +44,7 @@ Wait For Me (short name: wfm) is a WoW Forever addon for the player who has fall
 ## Next: our own quest data and Info window (target v0.2.0)
 Decided 2026-12-13. License is now GPLv3 so we can ship Questie's quest data, with a clear credit in the README. We use their data, not their look or code.
 1. ~~License (LICENSE.md, GPLv3) and README credits.~~ Done.
-2. Bundle our own copies of the libraries (LibStub, CallbackHandler, AceComm, ChatThrottleLib, LibDataBroker, LibDBIcon).
+2. ~~Bundle our own copies of the libraries~~ Done 2026-12-13, in Libs/ with Libs/README.md (LibStub, CallbackHandler, AceComm, ChatThrottleLib, LibDataBroker, LibDBIcon).
 3. Data: a developer-only export command (needs Questie installed) saves the fields we use; a script turns that into our data file, stamped with the Questie version. QuestData.lua switches to it. Refresh only when Questie's data changes.
 4. Info window, on the right side (shares the spot with Filters). Always ours, never Questie's. Shows: pick up, what to do and where, turn in (each with Go), requirements, rewards (reputation from the data; items/gold/XP from the game when the quest is in your log), and the quest chain.
 5. Release v0.2.0: Questie no longer required.

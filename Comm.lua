@@ -9,8 +9,8 @@
 --   4. Once each side has sent its data and received the other's, the result is saved.
 --
 -- Messages are invisible addon whispers, never chat. AceComm splits big messages
--- into pieces and paces them so the game doesn't drop them. For now we borrow
--- Questie's copy of AceComm through LibStub; later the addon will ship its own.
+-- into pieces and paces them so the game doesn't drop them. We use our own
+-- copy of AceComm, in Libs (loaded first by the .toc).
 
 local addonName, ns = ...
 

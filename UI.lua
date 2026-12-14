@@ -7,8 +7,7 @@
 -- The minimap button uses two shared libraries, fetched through LibStub:
 --   LibDataBroker - describes our launcher (icon, tooltip, what a click does)
 --   LibDBIcon     - draws that launcher as a draggable minimap button
--- For now we borrow Questie's copies; later the addon will ship its own.
--- If they're missing, the window still opens with /wfm.
+-- We ship our own copies in Libs. If they fail to load, the window still opens with /wfm.
 
 local addonName, ns = ...
 
@@ -420,7 +419,7 @@ function UI.Setup()
     WaitForMeDB.minimap = WaitForMeDB.minimap or {}
 
     if not (LDB and LDBIcon) then
-        ns.Print("The minimap button needs LibDBIcon (Questie normally loads it). Type /wfm to open the window.")
+        ns.Print("The minimap button couldn't load its library (LibDBIcon). Type /wfm to open the window.")
         return
     end
 
