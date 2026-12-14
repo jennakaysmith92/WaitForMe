@@ -73,11 +73,11 @@ game_version = "1.60.1" # WoW Forever
 api_key = os.environ.get("CF_API_KEY")
 
 if api_key:
-    response = requests.get("https://wow.curseforge.com/api/gameversions",
+    response = requests.get("https://wow.curseforge.com/api/game/versions",
                             headers={"X-Api-Token": api_key},
     )
     response.raise_for_status()
-    versions = response.jason()
+    versions = response.json()
     print(f" CurseForge knows {len(versions)} game versions")
 
     for v in versions:
