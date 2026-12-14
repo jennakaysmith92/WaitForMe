@@ -17,12 +17,16 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.15"
+
+      - name: Install requests
+        run: pip install requests
 
       - name: Build the zip
         run: python tools/package.py
         env:
           VERSION: ${{ inputs.version }}
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
 
       - uses: actions/upload-artifact@v4
         with:

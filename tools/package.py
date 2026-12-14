@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 import os
+import requests
 
 name = "WaitForMe"
 version = os.environ.get("VERSION", "dev")
@@ -47,3 +48,42 @@ zip_name = release_folder / f"{name}-{version}"
 
 zip_file = shutil.make_archive(zip_name, "zip", root_dir=release_folder, base_dir=name)
 print(f" made the zip: {zip_file}")
+
+practice = os.environ.get("PRACTICE", "yes") == "yes"
+
+if "alpha" in version:
+    release_type = "alpha"
+elif "beta" in version:
+    release_type = "beta"
+else: release_type = "release"
+print (f" release type: {release_type}")
+
+project_id = None
+for line in text.splitlines():
+    if line.startswith("## X-Curse-Project-ID:"):
+        project_id = line.split(":")[1].strip()
+print(f" project id: {project_id}")
+
+if practice:
+    print(" practice mode: nothing will be uploaded")
+else:
+    print(f" uploading to CurseForge project {project_id}")
+
+game_version = "1.60.1" # WoW Forever
+api_key = os.environ.get("CF_API_KEY")
+
+if api_key:
+    response = requests.get("https://wow.curseforge.com/api/gameversions",
+                            headers={"X-Api-Token": api_key},
+    )
+    response.raise_for_status()
+    versions = response.jason()
+    print(f" CurseForge knows {len(versions)} game versions")
+
+    for v in versions:
+        if v["name"] == game_version:
+            game_version_id = v["id"]
+            print(f" found {game_version}: id {v['id']}, type {v['gamveVersionTypeID']}")
+
+else:
+    print(" no CF_API_KEY, so skipping the CurseForge lookup")
