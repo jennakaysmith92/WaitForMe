@@ -1,0 +1,30 @@
+# Builds the Wait For Me zip on GitHub when I click "Run Workflow"
+
+name: Savvy Release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (like v1.2.3)'
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build the zip
+        run: python tools/package.py
+        env:
+          VERSION: ${{ inputs.version }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WaitForMe-${{ inputs.version }}
+          path: .release/*.zip

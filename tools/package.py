@@ -1,9 +1,10 @@
 # package.py - build the Wait For Me release zip
 from pathlib import Path
 import shutil
+import os
 
 name = "WaitForMe"
-version = "v0.2.15-test"
+version = os.environ.get("VERSION", "dev")
 
 addon_folder = Path(__file__).parent.parent
 build_folder = addon_folder / ".release" / name
