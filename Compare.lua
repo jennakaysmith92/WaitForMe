@@ -553,17 +553,29 @@ function Compare.Build(partner)
     -- Chain steps first, since that can move a step to its chain's zone.
     NumberChainSteps(entries)
     for _, entry in ipairs(entries) do
-        local group = byGroup[entry.home]
-        if not group then
-            group = { name = entry.home, kind = entry.homeKind or entry.quest.kind, quests = {} }
-            byGroup[entry.home] = group
-            table.insert(result.groups, group)
+        if settings.hiddenGroups[entry.home] then
+            -- You hid this zone with its Hide button: leave it out entirely, even
+            -- quests in your log and earlier chain steps (which otherwise always show).
+            result.count = result.count - 1
+            result.filtered = result.filtered + 1
+        else
+            local group = byGroup[entry.home]
+            if not group then
+                group = { name = entry.home, kind = entry.homeKind or entry.quest.kind, quests = {} }
+                byGroup[entry.home] = group
+                table.insert(result.groups, group)
+            end
+            table.insert(group.quests, entry)
         end
-        table.insert(group.quests, entry)
     end
 
-    -- Groups by kind (zones first), then A to Z.
+    -- The zone you're standing in comes first; then groups by kind (zones first),
+    -- then A to Z.
+    local here = GetRealZoneText()
     table.sort(result.groups, function(a, b)
+        if (a.name == here) ~= (b.name == here) then
+            return a.name == here
+        end
         local ka, kb = KIND_ORDER[a.kind] or 99, KIND_ORDER[b.kind] or 99
         if ka ~= kb then
             return ka < kb
@@ -571,6 +583,7 @@ function Compare.Build(partner)
         return a.name < b.name
     end)
     for _, group in ipairs(result.groups) do
+        group.isHere = group.name == here
         group.count = #group.quests
         group.items = GatherChains(group)
     end

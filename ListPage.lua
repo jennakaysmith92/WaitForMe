@@ -360,7 +360,8 @@ local function SearchGroups(groups, query)
             end
         end
         if #items > 0 then
-            table.insert(shown, { name = group.name, kind = group.kind, count = quests, items = items })
+            table.insert(shown, { name = group.name, kind = group.kind, isHere = group.isHere,
+                count = quests, items = items })
             count = count + quests
         end
     end
@@ -520,6 +521,9 @@ function UI.RenderList(resetScroll)
         local label = group.name
         if group.kind == "dungeon" then
             label = label .. " (dungeon)"
+        end
+        if group.isHere then
+            label = label .. " " .. ns.Skin.AccentCode() .. "(you're here)|r"
         end
         AddRow(("%s (%d)"):format(label, group.count), "GameFontNormalLarge", 0, nil, { {
             label = "Hide",

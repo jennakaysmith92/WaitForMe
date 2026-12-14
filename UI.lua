@@ -473,6 +473,8 @@ events:RegisterEvent("QUEST_REMOVED")
 events:RegisterEvent("QUEST_LOG_UPDATE")
 -- Levelling up moves the default level range.
 events:RegisterEvent("PLAYER_LEVEL_UP")
+-- Moving to a new zone puts that zone first in the list.
+events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
 local redrawPending = false
 events:SetScript("OnEvent", function(_, event)
