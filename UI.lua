@@ -307,6 +307,9 @@ function UI.ShowPage()
     else
         window.listPage:Hide()
         UI.HideFilters()
+        if UI.HideQuestInfo then
+            UI.HideQuestInfo()
+        end
         window.comparePage:Show()
         UI.Refresh()
     end

@@ -154,6 +154,31 @@ local function AddItemSources(places, ids)
     end
 end
 
+-- Spots for one thing, for the Info window's Go buttons.
+function QuestData.NPCPlaces(ids)
+    local places = {}
+    AddNPCs(places, ids)
+    return places
+end
+
+function QuestData.ObjectPlaces(ids)
+    local places = {}
+    AddObjects(places, ids)
+    return places
+end
+
+function QuestData.ItemPlaces(ids)
+    local places = {}
+    AddItemSources(places, ids)
+    return places
+end
+
+function QuestData.WherePlaces(where, label)
+    local places = {}
+    AddPlaces(places, where, label)
+    return places
+end
+
 -- Every known spot for one stage of a quest:
 --   "pickup" - who (or what) gives it
 --   "doing"  - where its objectives are
@@ -244,6 +269,7 @@ local function Nearest(places)
     end
     return best
 end
+QuestData.NearestPlace = Nearest
 
 local lastWaypoint
 
@@ -280,10 +306,11 @@ function QuestData.SetArrow(id, stage)
     return true, place.label
 end
 
--- Opens the quest's Info window (built in InfoPanel.lua).
-function QuestData.ShowInfo(id)
+-- Opens the quest's Info window (built in InfoPanel.lua). status, if given, is
+-- the "you / your friend" text from the list, shown at the top.
+function QuestData.ShowInfo(id, status)
     if ns.UI and ns.UI.ShowQuestInfo then
-        ns.UI.ShowQuestInfo(id)
+        ns.UI.ShowQuestInfo(id, status)
         return true
     end
     return false

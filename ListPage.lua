@@ -303,7 +303,7 @@ function QuestButtons(entry)
     local quest = entry.quest
     local buttons = {
         { label = "Info", action = function()
-            if not ns.QuestData.ShowInfo(quest.id) then
+            if not ns.QuestData.ShowInfo(quest.id, NotesText(entry)) then
                 ns.Print("The quest info window is coming in the next update.")
             end
         end },
@@ -687,6 +687,9 @@ end
 function UI.ToggleFilters()
     if not filters then
         BuildFilters()
+    end
+    if not filters:IsShown() and UI.HideQuestInfo then
+        UI.HideQuestInfo() -- Filters and Info share the spot beside the window
     end
     filters:SetShown(not filters:IsShown())
     UI.RefreshFilters()

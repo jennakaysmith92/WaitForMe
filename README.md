@@ -21,6 +21,8 @@ A World of Warcraft addon for WoW Forever. You and a friend compare quest logs a
 - **Updates on its own:** turning in a quest updates the list. Nothing to check off by hand.
 - **Search, filters and level range,** plus hiding whole zones.
 - **Go button:** points a TomTom arrow at the quest giver, the objective or the turn-in, whichever you need next (requires TomTom).
+- **Info window:** everything about a quest in one place: who gives it and where, each objective and where to do it, the turn-in, requirements, rewards, the quest's items in your bags, your live progress, and the whole quest chain.
+- **No other addons needed:** quest data is built in. TomTom is optional, for the Go arrows.
 - **A clean, flat look** that picks up your EllesmereUI accent color, if you use it.
 
 ## Commands
@@ -31,7 +33,7 @@ A World of Warcraft addon for WoW Forever. You and a friend compare quest logs a
 | `/wfm minimap` | Show or hide the minimap button |
 
 ## Status
-Early and actively developed. Coming up: a quest info window of our own, quest data built into the addon (so Questie is no longer required), and a combined "My list" tab for catching up with several friends at once.
+Early and actively developed. Coming up: a combined "My list" tab for catching up with several friends at once.
 
 ## Credits
 - **Quest data:** quest, NPC and location data comes from the [Questie](https://github.com/Questie/Questie) project (its QuestieDB database) and its contributors, used under the GPLv3 license. Thank you to the Questie team for years of work on this data. Wait For Me is not affiliated with or endorsed by Questie.
