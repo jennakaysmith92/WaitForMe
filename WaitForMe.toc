@@ -4,9 +4,9 @@
 ## Author: Savvy
 ## Version: @project-version@
 ## IconTexture: Interface\AddOns\WaitForMe\Media\WaitForMe_icon
-## SavedVariables: WaitForMeDB
+## SavedVariables: WaitForMeDB, WaitForMeExport
 ## X-Curse-Project-ID: 1871510
-## Dependencies: Questie
+## OptionalDeps: Questie, QuestieDB, TomTom
 
 # Shared libraries, bundled in Libs (see Libs/README.md for their sources and licenses)
 Libs\LibStub\LibStub.lua
@@ -17,7 +17,9 @@ Libs\LibDBIcon-1.0\lib.xml
 
 # Wait For Me itself
 WaitForMe.lua
+Data\GameData.lua
 QuestData.lua
+Export.lua
 Compare.lua
 Comm.lua
 Skin.lua

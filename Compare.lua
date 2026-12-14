@@ -404,7 +404,7 @@ end
 --              a quest entry { quest, step, mine, theirs, done, notes }, or a chain
 --              { isChain, name, key, level, maxLevel, steps = { entries } }
 --   count    - quests in the list
---   unknown  - left out: hidden markers, or quests Questie doesn't know
+--   unknown  - left out: hidden markers, or quests our data doesn't know
 --   cantDo   - left out: your race or class can't do them
 --   filtered - left out by your level range, kinds or hidden zones
 function Compare.Build(partner)

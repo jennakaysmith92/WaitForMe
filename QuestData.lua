@@ -1,221 +1,290 @@
--- Wait For Me: quest information (names, levels, zones, who can do a quest).
+-- Wait For Me: quest information (names, levels, zones, who gives and ends a
+-- quest, where its objectives are).
 --
--- The game can't tell an addon about quests you've never had, so for now this
--- information comes from Questie's database. THIS IS THE ONLY FILE THAT TALKS TO
--- QUESTIE'S DATA. When we stop relying on Questie, only this file changes:
--- everything else asks QuestData, never Questie directly.
+-- The game can't tell an addon about quests you've never had, so Wait For Me
+-- ships its own data in Data\GameData.lua (ns.Data). That data comes from the
+-- Questie project (GPLv3; see the README credits) and is refreshed with
+-- /wfm export (see Export.lua). Everything else in the addon asks QuestData,
+-- never the data tables directly, so the data's layout can change in one place.
 
 local addonName, ns = ...
 
 local QuestData = {}
 ns.QuestData = QuestData
 
--- Questie's modules, fetched the first time we need them.
-local QuestieDB, ZoneDB, l10n, QuestieCorrections
+local EMPTY = {}
 
--- Answers we've already looked up, so each quest is only looked up once.
--- false means "not a quest we show" (hidden, or unknown to Questie).
+-- Answers we've already worked out, so each quest is only built once.
+-- false means "not a quest we know".
 local cache = {}
 
--- Fetches Questie's modules. Returns true once its quest database is usable.
-local function Load()
-    if QuestieDB and QuestieDB.QuestPointers then
-        return true
-    end
-    if not QuestieLoader then
-        return false
-    end
-    local ok = pcall(function()
-        QuestieDB = QuestieLoader:ImportModule("QuestieDB")
-        ZoneDB = QuestieLoader:ImportModule("ZoneDB")
-        l10n = QuestieLoader:ImportModule("l10n")
-        QuestieCorrections = QuestieLoader:ImportModule("QuestieCorrections")
-    end)
-    -- QuestPointers is filled in once Questie has finished loading its database.
-    return ok and QuestieDB ~= nil and QuestieDB.QuestPointers ~= nil
-end
-
--- True once quest information can be looked up. Questie loads its database a few
--- seconds after login, so this can be false right after logging in.
+-- True once quest information can be looked up (the data file loaded).
 function QuestData.IsReady()
-    return Load()
+    return ns.Data ~= nil and ns.Data.quests ~= nil
 end
 
--- What kind of quest each of Questie's categories holds. The numbers are
--- Questie's category groups (its Journey uses the same ones).
-local KIND_BY_CATEGORY = {
-    [9] = "dungeon",     -- dungeons and raids
-    [10] = "pvp",        -- battlegrounds
-    [11] = "class",      -- Warrior, Mage, ...
-    [12] = "profession", -- Cooking, Fishing, First Aid, ...
-    [13] = "special",    -- events, seasonal, Camping, ...
-    [14] = "special",    -- battle pets
-    [15] = "dungeon",    -- scenarios
-}
+-- Returns a quest's name, or nil if unknown.
+function QuestData.GetName(id)
+    local quest = ns.Data and ns.Data.quests[id]
+    return quest and quest.name
+end
 
--- zoneOrSort number -> kind, built from Questie's category lists the first time.
-local kindByZoneOrSort
+-- Returns what we know about a quest, or nil if it's a quest we don't know
+-- (including hidden markers the game uses behind the scenes).
+--   id, name, level, requiredLevel
+--   group     - the zone, dungeon or category name to list it under
+--   kind      - "zone", "dungeon", "class", "profession", "special" or "pvp"
+--   races, classes - who can do it, as bit masks (nil means anyone)
+--   preGroup  - quests that must ALL be done first
+--   preSingle - quests where ANY ONE must be done first
+--   nextInChain - the quest this one leads to (nil if none)
+--   data      - the full record from Data\GameData.lua, for the Info window
+function QuestData.Get(id)
+    if cache[id] ~= nil then
+        return cache[id] or nil
+    end
+    local quest = ns.Data and ns.Data.quests[id]
+    local info = false
+    if quest and quest.name then
+        info = {
+            id = id,
+            name = quest.name,
+            level = quest.level,
+            requiredLevel = quest.reqLevel,
+            group = quest.group or "Other",
+            kind = quest.kind or "special",
+            races = quest.races,
+            classes = quest.classes,
+            preGroup = quest.preGroup or EMPTY,
+            preSingle = quest.preSingle or EMPTY,
+            nextInChain = quest.next,
+            data = quest,
+        }
+    end
+    cache[id] = info
+    return info or nil
+end
 
-local function GetKindTable()
-    if not kindByZoneOrSort then
-        kindByZoneOrSort = { [-25] = "pvp" } -- the "Battlegrounds" category
-        for category, kind in pairs(KIND_BY_CATEGORY) do
-            for zoneOrSort in pairs((l10n.zoneCategoryLookup or {})[category] or {}) do
-                kindByZoneOrSort[zoneOrSort] = kind
+---------------------------------------------------------------------------
+-- NPCs, objects, items, zones and factions
+---------------------------------------------------------------------------
+
+function QuestData.GetNPC(id)
+    return ns.Data and ns.Data.npcs[id]
+end
+
+function QuestData.GetObject(id)
+    return ns.Data and ns.Data.objects[id]
+end
+
+function QuestData.GetItem(id)
+    return ns.Data and ns.Data.items[id]
+end
+
+-- A zone's name, from its area number.
+function QuestData.GetZoneName(area)
+    local zone = ns.Data and ns.Data.zones[area]
+    return zone and zone.name
+end
+
+-- A faction's name (for reputation), asked from the game.
+function QuestData.GetFactionName(id)
+    local name = ns.Data and ns.Data.factions[id]
+    if name then
+        return name
+    end
+    if C_Reputation and C_Reputation.GetFactionDataByID then
+        local ok, faction = pcall(C_Reputation.GetFactionDataByID, id)
+        if ok and type(faction) == "table" and faction.name then
+            return faction.name
+        end
+    end
+    if GetFactionInfoByID then
+        local ok, factionName = pcall(GetFactionInfoByID, id)
+        if ok and factionName then
+            return factionName
+        end
+    end
+    return nil
+end
+
+---------------------------------------------------------------------------
+-- Places: where a quest starts, ends, and where its objectives are
+---------------------------------------------------------------------------
+
+-- Adds every spot in a `where` table ({[zone] = {n = count, {x,y}, ...}})
+-- to `places`, labelled with `label`.
+local function AddPlaces(places, where, label)
+    for area, points in pairs(where or EMPTY) do
+        for _, point in ipairs(points) do
+            if point[1] >= 0 and point[2] >= 0 then -- -1 means "inside a dungeon"
+                places[#places + 1] = { area = area, x = point[1], y = point[2], label = label }
             end
         end
     end
-    return kindByZoneOrSort
 end
 
--- Turns Questie's zoneOrSort number into a group name and a kind
--- ("zone", "dungeon", "class", "profession", "special" or "pvp").
--- Positive numbers are places (zones and dungeons). Negative numbers are
--- categories that aren't a place, like "Warrior" or "Fishing".
-local function GetGroup(zoneOrSort)
-    if type(zoneOrSort) ~= "number" or zoneOrSort == 0 then
-        return "Other", "special"
-    end
-    local kind = GetKindTable()[zoneOrSort]
-    if zoneOrSort > 0 then
-        local dungeonName = ZoneDB.GetLocalizedDungeonName and ZoneDB:GetLocalizedDungeonName(zoneOrSort)
-        if dungeonName then
-            return dungeonName, kind or "dungeon"
+local function AddNPCs(places, ids)
+    for _, id in ipairs(ids or EMPTY) do
+        local npc = QuestData.GetNPC(id)
+        if npc then
+            AddPlaces(places, npc.where, npc.name)
         end
-        return ZoneDB.GetZoneName(zoneOrSort), kind or "zone"
     end
-    local category = l10n.questCategoryLookup and l10n.questCategoryLookup[zoneOrSort]
-    return category and l10n(category) or "Other", kind or "special"
 end
 
--- Copies a list of quest IDs. Questie marks some prerequisites with a minus
--- sign for its own bookkeeping; we only need the ID.
-local function CopyIDs(list)
-    local ids = {}
-    for _, id in ipairs(list or {}) do
-        ids[#ids + 1] = math.abs(id)
+local function AddObjects(places, ids)
+    for _, id in ipairs(ids or EMPTY) do
+        local object = QuestData.GetObject(id)
+        if object then
+            AddPlaces(places, object.where, object.name)
+        end
     end
-    return ids
+end
+
+-- Where an item comes from: the mobs that drop it, objects that hold it, vendors.
+local function AddItemSources(places, ids)
+    for _, id in ipairs(ids or EMPTY) do
+        local item = QuestData.GetItem(id)
+        if item then
+            AddNPCs(places, item.drops)
+            AddObjects(places, item.objects)
+            AddNPCs(places, item.vendors)
+        end
+    end
+end
+
+-- Every known spot for one stage of a quest:
+--   "pickup" - who (or what) gives it
+--   "doing"  - where its objectives are
+--   "turnin" - who (or what) you hand it in to
+function QuestData.GetPlaces(id, stage)
+    local quest = ns.Data and ns.Data.quests[id]
+    local places = {}
+    if not quest then
+        return places
+    end
+    if stage == "pickup" then
+        local starts = quest.starts or EMPTY
+        AddNPCs(places, starts.npc)
+        AddObjects(places, starts.object)
+        if #places == 0 then
+            AddItemSources(places, starts.item) -- starts from an item you find
+        end
+    elseif stage == "doing" then
+        local objectives = quest.objectives or EMPTY
+        for _, kill in ipairs(objectives.kill or EMPTY) do
+            AddNPCs(places, { kill[1] })
+        end
+        for _, credit in ipairs(objectives.credit or EMPTY) do
+            AddNPCs(places, credit[1])
+        end
+        for _, object in ipairs(objectives.object or EMPTY) do
+            AddObjects(places, { object[1] })
+        end
+        for _, item in ipairs(objectives.item or EMPTY) do
+            AddItemSources(places, { item[1] })
+        end
+        if quest.explore then
+            AddPlaces(places, quest.explore.where, quest.explore.text)
+        end
+        for _, extra in ipairs(quest.extra or EMPTY) do
+            AddPlaces(places, extra.where, extra.text or quest.name)
+        end
+    else
+        local ends = quest.ends or EMPTY
+        AddNPCs(places, ends.npc)
+        AddObjects(places, ends.object)
+    end
+    return places
 end
 
 ---------------------------------------------------------------------------
--- Quest details and TomTom arrows (borrowed from Questie for now)
+-- TomTom arrows
 ---------------------------------------------------------------------------
-
--- Opens Questie's details page for a quest (in its Journey window).
--- Returns true if it worked.
-function QuestData.ShowInfo(id)
-    if not Load() then
-        return false
-    end
-    local ok = pcall(function()
-        local JourneyWindow = QuestieLoader:ImportModule("JourneyWindow")
-        JourneyWindow.Show("quests")
-        JourneyWindow.OpenLink("quest", id)
-    end)
-    return ok
-end
 
 -- True if TomTom is installed, so arrows can be set.
 function QuestData.CanSetArrow()
     return TomTom ~= nil and TomTom.AddWaypoint ~= nil
 end
 
--- Points a TomTom arrow at where you need to go next for a quest.
---   stage "pickup" - the quest giver
---   stage "doing"  - your nearest unfinished objective (falls back to the turn-in)
---   stage "turnin" - who you turn it in to
--- Returns true and the place's name (may be nil for objectives), or false.
-function QuestData.SetArrow(id, stage)
-    if not (Load() and QuestData.CanSetArrow()) then
-        return false
-    end
-    local ok, found, name = pcall(function()
-        local TrackerUtils = QuestieLoader:ImportModule("TrackerUtils")
-        if stage == "doing" and TrackerUtils.SetQuestTomTomTarget(id) then
-            return true, nil
-        end
-        local quest = QuestieDB.GetQuest(id)
-        if not quest then
-            return false
-        end
-        local DistanceUtils = QuestieLoader:ImportModule("DistanceUtils")
-        local target = (stage == "pickup") and quest.Starts or quest.Finisher
-        local spawn, zone, placeName = DistanceUtils.GetNearestFinisherOrStarter(target)
-        if not spawn then
-            return false
-        end
-        TrackerUtils:SetTomTomTarget(placeName, zone, spawn[1], spawn[2])
-        return true, placeName
-    end)
-    return ok and found, name
-end
-
----------------------------------------------------------------------------
--- Looking up quests
----------------------------------------------------------------------------
-
--- Returns a quest's name, even for quests we don't list. nil if unknown.
-function QuestData.GetName(id)
-    if not Load() then
+-- Where you are in the world, for picking the nearest spot. nil if unknown.
+local function PlayerWorldPosition()
+    local map = C_Map.GetBestMapForUnit("player")
+    local position = map and C_Map.GetPlayerMapPosition(map, "player")
+    if not position then
         return nil
     end
-    local ok, name = pcall(QuestieDB.QueryQuestSingle, id, "name")
-    return ok and name or nil
+    local continent, world = C_Map.GetWorldPosFromMapPos(map, position)
+    return continent, world
 end
 
--- Returns what we know about a quest, or nil if it's a quest we don't show:
--- hidden markers the game uses behind the scenes, or quests Questie doesn't know.
---   id, name, level, requiredLevel
---   group     - the zone, dungeon or category name to list it under
---   kind      - "zone", "dungeon", "class", "profession", "special" or "pvp"
---   races, classes - who can do it, as bit masks (nil or 0 means anyone)
---   preGroup  - quests that must ALL be done first
---   preSingle - quests where ANY ONE must be done first
---   nextInChain - the quest this one leads to (nil or 0 if none)
-function QuestData.Get(id)
-    if cache[id] ~= nil then
-        return cache[id] or nil
+-- Picks the spot nearest you. Spots on another continent count as far away;
+-- if your position is unknown, the first spot is used.
+local function Nearest(places)
+    local myContinent, me = PlayerWorldPosition()
+    local best, bestDistance
+    for _, place in ipairs(places) do
+        local zone = ns.Data.zones[place.area]
+        local map = zone and zone.map
+        if map then
+            local distance = math.huge
+            if me then
+                local ok, continent, world = pcall(C_Map.GetWorldPosFromMapPos, map,
+                    CreateVector2D(place.x / 100, place.y / 100))
+                if ok and continent == myContinent and world then
+                    distance = (world.x - me.x) ^ 2 + (world.y - me.y) ^ 2
+                end
+            end
+            if not best or distance < bestDistance then
+                best, bestDistance = place, distance
+                place.map = map
+            end
+        end
     end
-    if not Load() then
-        return nil -- not ready yet; don't remember this answer
-    end
+    return best
+end
 
-    local info = false
-    local ok, err = pcall(function()
-        if not QuestieDB.QuestPointers[id] then
-            return
-        end
-        if QuestieCorrections and QuestieCorrections.hiddenQuests and QuestieCorrections.hiddenQuests[id] then
-            return
-        end
-        local name = QuestieDB.QueryQuestSingle(id, "name")
-        if not name then
-            return
-        end
-        local group, kind = GetGroup(QuestieDB.QueryQuestSingle(id, "zoneOrSort"))
-        info = {
-            id = id,
-            name = name,
-            level = QuestieDB.QueryQuestSingle(id, "questLevel"),
-            requiredLevel = QuestieDB.QueryQuestSingle(id, "requiredLevel"),
-            group = group,
-            kind = kind,
-            races = QuestieDB.QueryQuestSingle(id, "requiredRaces"),
-            classes = QuestieDB.QueryQuestSingle(id, "requiredClasses"),
-            preGroup = CopyIDs(QuestieDB.QueryQuestSingle(id, "preQuestGroup")),
-            preSingle = CopyIDs(QuestieDB.QueryQuestSingle(id, "preQuestSingle")),
-            nextInChain = QuestieDB.QueryQuestSingle(id, "nextQuestInChain"),
-        }
-    end)
-    if not ok then
-        -- Questie may have changed how its data works. Skip this quest, but say so once.
-        if not QuestData.warned then
-            QuestData.warned = true
-            ns.Print("Couldn't read quest info from Questie: %s", tostring(err))
-        end
-        info = false
+local lastWaypoint
+
+-- Points a TomTom arrow at a spot from QuestData.GetPlaces.
+function QuestData.SetArrowTo(place, title)
+    if not (place and place.map and QuestData.CanSetArrow()) then
+        return false
     end
-    cache[id] = info
-    return info or nil
+    if lastWaypoint and TomTom.RemoveWaypoint then
+        pcall(TomTom.RemoveWaypoint, TomTom, lastWaypoint)
+    end
+    lastWaypoint = TomTom:AddWaypoint(place.map, place.x / 100, place.y / 100,
+        { title = title or place.label, crazy = true, from = "Wait For Me" })
+    return true
+end
+
+-- Points a TomTom arrow at the nearest spot for one stage of a quest
+-- ("pickup", "doing" or "turnin"; "doing" falls back to the turn-in).
+-- Returns true and the place's name, or false if no location is known.
+function QuestData.SetArrow(id, stage)
+    if not QuestData.CanSetArrow() then
+        return false
+    end
+    local place = Nearest(QuestData.GetPlaces(id, stage))
+    if not place and stage == "doing" then
+        place = Nearest(QuestData.GetPlaces(id, "turnin"))
+    end
+    if not place then
+        return false
+    end
+    local quest = QuestData.Get(id)
+    local title = quest and (quest.name .. ": " .. (place.label or "")) or place.label
+    QuestData.SetArrowTo(place, title)
+    return true, place.label
+end
+
+-- Opens the quest's Info window (built in InfoPanel.lua).
+function QuestData.ShowInfo(id)
+    if ns.UI and ns.UI.ShowQuestInfo then
+        ns.UI.ShowQuestInfo(id)
+        return true
+    end
+    return false
 end

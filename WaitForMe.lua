@@ -260,7 +260,7 @@ frame:SetScript("OnEvent", function(self, event, message)
         UpdateAndPrintCount()
         ns.UI.Setup()
         if not ns.Comm then
-            ns.Print("AceComm wasn't found, so comparing is turned off. Is Questie enabled?")
+            ns.Print("AceComm didn't load, so comparing is turned off.")
         end
     end
 end)
@@ -298,12 +298,15 @@ HandleSlash = function(msg)
         PrintLastCompares()
     elseif cmd == "with" or cmd == "cancel" then
         if not ns.Comm then
-            ns.Print("Comparing is turned off because AceComm wasn't found. Is Questie enabled?")
+            ns.Print("Comparing is turned off because AceComm didn't load.")
         elseif cmd == "with" then
             ns.Comm.StartCompare(rest)
         else
             ns.Comm.Cancel()
         end
+    elseif cmd == "export" then
+        -- Developer only (not in /wfm help): rebuilds our quest data from Questie.
+        ns.Export.Run(rest)
     else
         ns.Print("Unknown command. Type /wfm help.")
     end

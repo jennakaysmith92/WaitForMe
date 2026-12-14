@@ -298,13 +298,13 @@ local ARROW_MESSAGES = {
 }
 
 -- The buttons on a quest row: Go (a TomTom arrow, only if TomTom is installed)
--- and Info (Questie's details for the quest).
+-- and Info (the quest's details, in our own window).
 function QuestButtons(entry)
     local quest = entry.quest
     local buttons = {
         { label = "Info", action = function()
             if not ns.QuestData.ShowInfo(quest.id) then
-                ns.Print("Couldn't open Questie's details for %s.", quest.name)
+                ns.Print("The quest info window is coming in the next update.")
             end
         end },
     }
@@ -377,7 +377,7 @@ function UI.RenderList(resetScroll)
     local partner = UI.selected
 
     if not ns.QuestData.IsReady() then
-        page.header:SetText("Questie is still loading its quest data. This takes a few seconds after login...")
+        page.header:SetText("Wait For Me's quest data didn't load. Try reinstalling the addon.")
         page.scroll:Hide()
         page.footer:SetText("")
         C_Timer.After(2, function()

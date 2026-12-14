@@ -10,3 +10,4 @@ ignore:
   - PLAN.md
   - README.md
   - Media/WaitForMe_icon_preview_large.png
+  - tools

@@ -34,7 +34,7 @@ A World of Warcraft addon for WoW Forever. You and a friend compare quest logs a
 Early and actively developed. Coming up: a quest info window of our own, quest data built into the addon (so Questie is no longer required), and a combined "My list" tab for catching up with several friends at once.
 
 ## Credits
-- **Quest data:** quest, NPC and location data comes from the [Questie](https://github.com/Questie/Questie) project and its contributors, used under the GPLv3 license. Thank you to the Questie team for years of work on this data. Wait For Me is not affiliated with or endorsed by Questie.
+- **Quest data:** quest, NPC and location data comes from the [Questie](https://github.com/Questie/Questie) project (its QuestieDB database) and its contributors, used under the GPLv3 license. Thank you to the Questie team for years of work on this data. Wait For Me is not affiliated with or endorsed by Questie.
 - **Libraries:** LibStub, CallbackHandler, AceComm, ChatThrottleLib, LibDataBroker and LibDBIcon, each under its own license.
 
 ## License

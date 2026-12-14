@@ -167,7 +167,7 @@ local function RefreshPartners(page, busy)
     local noteText
 
     if not ns.Comm then
-        noteText = "Comparing is off because AceComm wasn't found. Is Questie enabled?"
+        noteText = "Comparing is off because AceComm didn't load."
     else
         names, inRaid = GetPartyNames()
         if not inRaid and #names == 0 then
