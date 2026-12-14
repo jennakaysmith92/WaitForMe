@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 
 name = "WaitForMe"
+version = "v0.2.15-test"
 
 addon_folder = Path(__file__).parent.parent
 build_folder = addon_folder / ".release" / name
@@ -33,3 +34,15 @@ for item in addon_folder.iterdir():
 big_icon = build_folder / "Media" / "WaitForMe_icon_preview_large.png"
 big_icon.unlink(missing_ok=True)
 print(" removed from the large preview icon")
+
+toc_file = build_folder / f"{name}.toc"
+text = toc_file.read_text(encoding="utf-8")
+text = text.replace("@project-version@", version)
+toc_file.write_text(text, encoding="utf-8")
+print(f" set the version to {version}")
+
+release_folder = build_folder.parent
+zip_name = release_folder / f"{name}-{version}"
+
+zip_file = shutil.make_archive(zip_name, "zip", root_dir=release_folder, base_dir=name)
+print(f" made the zip: {zip_file}")
