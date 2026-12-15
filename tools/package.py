@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import os
 import requests
+import json
 
 name = "WaitForMe"
 version = os.environ.get("VERSION", "dev")
@@ -72,6 +73,8 @@ else:
 game_version = "1.60.1" # WoW Forever
 api_key = os.environ.get("CF_API_KEY")
 
+game_version_id = None
+
 if api_key:
     response = requests.get("https://wow.curseforge.com/api/game/versions",
                             headers={"X-Api-Token": api_key},
@@ -82,8 +85,32 @@ if api_key:
 
     for v in versions:
         if v["name"] == game_version:
-            game_version_id = v["id"]
-            print(f" found {game_version}: id {v['id']}, type {v['gameVersionTypeID']}")
+              game_version_id = v["id"]
+              print(f" found {game_version}: id {game_version_id}")
+    if game_version_id is None:
+        raise SystemExit(f" Could not find the game version id {game_version} for WoW Forever on CurseForge")
 
+    metadata = {
+            "displayName": f"{name} {version}",
+            "releaseType": release_type,
+            "gameVersions": [game_version_id],
+            "changelog": f"Release {version}",
+            "changelogType": "text",
+    }
+    print(f" metadata: {metadata}")
+
+    if practice: 
+        print(" practice mode: skipping the upload")
+    else:
+        with open(zip_file, "rb") as zip_data:
+            response = requests.post(
+                f"https://wow.curseforge.com/api/projects/{project_id}/upload-file",
+                headers={"X-Api-Token": api_key},
+                data={"metadata": json.dumps(metadata)},
+                files={"file": zip_data},
+            )
+        response.raise_for_status()
+        print(f" uploaded! CurseForge file id: {response.json()['id']}")
+    
 else:
     print(" no CF_API_KEY, so skipping the CurseForge lookup")
