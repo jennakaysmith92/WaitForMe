@@ -7,9 +7,10 @@ local UI = ns.UI
 
 local LINE_HEIGHT = 18                    -- one line of text in the list
 local NOTES_HEIGHT = 16                   -- the notes line under a quest
+local STATUS_HEIGHT = 18                  -- the icons-and-names line under a quest
 -- Notes colors are kept neutral (white and grey) so they never look like a
 -- class color; only player names are colored.
-local NOTES_COLOR = { 0.95, 0.95, 0.95 }  -- status lines: "Savvy: in your log"
+local NOTES_COLOR = { 0.95, 0.95, 0.95 }
 local EXTRA_COLOR = "|cffb0b0b0"          -- extra info: "leads to ...", "needs ..."
 local BUTTON_WIDTH = 52                   -- the small buttons on list rows
 local FILTERS_WIDTH = 240
@@ -18,6 +19,7 @@ local MAX_HIDDEN_ZONES_SHOWN = 12         -- in the Filters panel
 local page    -- the partner tab, built with the window
 local filters -- the Filters panel, built the first time it's opened
 local QuestButtons -- defined below, used while drawing the list
+local BuildLegend  -- defined below, used while building the page
 
 ---------------------------------------------------------------------------
 -- Level range boxes
@@ -111,6 +113,18 @@ function UI.BuildListPage(f)
     page.title:SetPoint("TOPLEFT", 18, -117)
     ns.Skin.Color(page.title, "muted")
 
+    -- "?": hover it to see what the status icons mean.
+    page.legendButton = UI.MakeButton(page, 22, "?", function() end)
+    page.legendButton:SetHeight(20)
+    page.legendButton:SetPoint("LEFT", page.title, "RIGHT", 10, 0)
+    page.legend = BuildLegend(page.legendButton)
+    page.legendButton:HookScript("OnEnter", function()
+        page.legend:Show()
+    end)
+    page.legendButton:HookScript("OnLeave", function()
+        page.legend:Hide()
+    end)
+
     -- Open or close every chain in the list at once.
     page.collapseAll = UI.MakeButton(page, 90, "Collapse all", function()
         local closed = ns.Compare.GetSettings().closedChains
@@ -154,9 +168,161 @@ function UI.BuildListPage(f)
     return page
 end
 
+---------------------------------------------------------------------------
+-- Status icons: where each person stands on a quest
+---------------------------------------------------------------------------
+
+-- One icon per state (see Standing in Compare.lua). These are the game's own
+-- pictures. "blocked" is the yellow ! greyed out.
+local STATUS = {
+    done      = { texture = "Interface\\RaidFrame\\ReadyCheck-Ready", label = "Completed",
+                  short = "completed and turned in" },
+    ready     = { texture = "Interface\\GossipFrame\\ActiveQuestIcon", label = "Ready to turn in",
+                  short = "objectives done, not turned in yet" },
+    log       = { texture = "Interface\\Icons\\INV_Scroll_03", label = "In quest log",
+                  short = "taken, not finished yet", trim = true },
+    available = { texture = "Interface\\GossipFrame\\AvailableQuestIcon", label = "Can pick it up",
+                  short = "not taken yet, can pick it up" },
+    blocked   = { texture = "Interface\\GossipFrame\\AvailableQuestIcon", label = "Can't pick it up yet",
+                  short = "not taken yet, can't pick it up yet", grey = true },
+}
+local STATUS_ORDER = { "done", "ready", "log", "available", "blocked" }
+
+-- Shows a state's icon on a texture.
+local function SetStatusIcon(texture, state)
+    local info = STATUS[state] or STATUS.available
+    texture:SetTexture(info.texture)
+    if info.trim then
+        texture:SetTexCoord(0.08, 0.92, 0.08, 0.92) -- cut off the item icon's border
+    else
+        texture:SetTexCoord(0, 1, 0, 1)
+    end
+    texture:SetDesaturated(info.grey or false)
+    if info.grey then
+        texture:SetVertexColor(0.85, 0.85, 0.85)
+    else
+        texture:SetVertexColor(1, 1, 1)
+    end
+end
+
+-- The same icon inside text (for the Info window). Text can't grey a picture
+-- out, so "blocked" is drawn dimmed instead.
+local function StatusMarkup(state)
+    local info = STATUS[state] or STATUS.available
+    local coords = info.trim and ":0:0:64:64:5:59:5:59" or ""
+    if info.grey then
+        coords = ":0:0:64:64:0:64:0:64:140:140:140"
+    end
+    return ("|T%s:14:14%s|t"):format(info.texture, coords)
+end
+
+-- The longer explanation of where someone stands, shown when you hover their
+-- icon and at the top of the Info window:
+-- "Divinley has completed this quest and turned it in."
+-- isMe is true for your own line; mine is your own standing, for hints about
+-- theirs (they can only share it if you could pick it up yourself).
+local function StatusSentence(name, standing, questID, isMe, mine)
+    local state = standing.state
+    local myState = mine and mine.state
+    if state == "done" then
+        return ("%s has completed this quest and turned it in."):format(name)
+    elseif state == "ready" then
+        local ender = ns.QuestData.EnderText(questID)
+        if isMe and ender then
+            return ("%s has finished the objectives. Turn it in to %s."):format(name, ender)
+        end
+        return ("%s has finished the objectives but hasn't turned it in yet."):format(name)
+    elseif state == "log" then
+        local text = ("%s has this quest but hasn't finished it."):format(name)
+        if not isMe and myState == "available" then
+            text = text .. " Ask them to share it with you."
+        elseif not isMe and myState == "blocked" then
+            -- Sharing would fail: you're missing something first.
+            text = text .. " They can't share it with you yet. " .. (mine.reason or "")
+        end
+        return text
+    elseif state == "available" then
+        local giver = ns.QuestData.GiverText(questID)
+        if giver then
+            return ("%s hasn't taken this quest yet and can pick it up from %s."):format(name, giver)
+        end
+        return ("%s hasn't taken this quest yet and can pick it up."):format(name)
+    end
+    return ("%s hasn't taken this quest yet and can't pick it up yet. %s"):format(name,
+        standing.reason or "")
+end
+
+-- Shows the hover text for a status icon (badge.tip = { state, text }).
+local function ShowStatusTip(badge)
+    local tip = badge.tip
+    if not tip then
+        return
+    end
+    GameTooltip:SetOwner(badge, "ANCHOR_RIGHT")
+    local r, g, b = ns.Skin.Accent()
+    GameTooltip:AddLine(STATUS[tip.state].label, r, g, b)
+    GameTooltip:AddLine(tip.text, 1, 1, 1, true)
+    GameTooltip:Show()
+end
+
+-- Makes the small "what the icons mean" panel, shown while you hover the "?"
+-- at the top of the list.
+function BuildLegend(anchor)
+    local legend = CreateFrame("Frame", nil, anchor)
+    legend:SetFrameStrata("TOOLTIP")
+    legend:SetSize(330, 40 + #STATUS_ORDER * 22 + 26 + 30 + 4 * 18)
+    legend:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+    ns.Skin.Panel(legend, ns.Skin.colors.panel)
+    legend:Hide()
+
+    local title = legend:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", 12, -12)
+    title:SetText("What the icons mean")
+    ns.Skin.Color(title, "accent")
+    local widest = 12 + title:GetStringWidth() -- the longest line, to size the box
+    for i, state in ipairs(STATUS_ORDER) do
+        local top = -36 - (i - 1) * 22
+        local icon = legend:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(16, 16)
+        icon:SetPoint("TOPLEFT", 14, top)
+        SetStatusIcon(icon, state)
+        local text = legend:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        text:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+        text:SetText(STATUS[state].label .. EXTRA_COLOR .. ": " .. STATUS[state].short .. "|r")
+        widest = math.max(widest, 14 + 16 + 8 + text:GetStringWidth())
+    end
+
+    -- Level colors: the [12] in front of each quest.
+    local levelsTop = -36 - #STATUS_ORDER * 22 - 10
+    local levelsTitle = legend:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    levelsTitle:SetPoint("TOPLEFT", 12, levelsTop)
+    levelsTitle:SetText("Level colors")
+    ns.Skin.Color(levelsTitle, "accent")
+    local LEVEL_LINES = {
+        "|cffff3333[24]|r" .. EXTRA_COLOR .. "  you can't take it yet (level too low)|r",
+        "|cffffd100[24]|r" .. EXTRA_COLOR .. "  above your level|r",
+        "|cff40d040[24]|r" .. EXTRA_COLOR .. "  your level, or up to 6 below|r",
+        "|cff9d9d9d[24]|r" .. EXTRA_COLOR .. "  low level: 7 or more below yours|r",
+    }
+    for i, line in ipairs(LEVEL_LINES) do
+        local text = legend:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        text:SetPoint("TOPLEFT", 14, levelsTop - 22 - (i - 1) * 18)
+        text:SetText(line)
+        widest = math.max(widest, 14 + text:GetStringWidth())
+    end
+    local hint = legend:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("BOTTOMLEFT", 12, 12)
+    hint:SetText("Hover over an icon in the list for more.")
+    widest = math.max(widest, 12 + hint:GetStringWidth())
+    -- As wide as its longest line, plus a margin on the right.
+    legend:SetWidth(math.ceil(widest) + 16)
+    return legend
+end
+
 -- Returns row number i of the list, making it if needed. A row is a line of
--- text, optional notes underneath, and an optional button on the right
--- ("Hide" on zone headings, "Share" on quests you can share).
+-- text, an optional status line (an icon and name for each of you), optional
+-- notes underneath, and up to two buttons on the right ("Hide" on zone
+-- headings, "Share" on quests you can share).
 local function GetRow(i)
     local row = page.rows[i]
     if not row then
@@ -165,11 +331,66 @@ local function GetRow(i)
         row.text:SetPoint("TOPLEFT")
         row.text:SetJustifyH("LEFT")
         row.text:SetWordWrap(true) -- long names wrap onto a second line
+
+        -- The status line: [icon] Savvy    [icon] Divinley. Each icon and name
+        -- shows its hover text.
+        row.status = CreateFrame("Frame", nil, row)
+        row.status:SetHeight(STATUS_HEIGHT)
+        row.status:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 12, -2)
+        row.status:SetPoint("RIGHT", row, "RIGHT")
+        row.badges = {}
+        for b = 1, 2 do
+            local badge = CreateFrame("Frame", nil, row.status)
+            badge:SetHeight(STATUS_HEIGHT)
+            badge.icon = badge:CreateTexture(nil, "ARTWORK")
+            badge.icon:SetSize(14, 14)
+            badge.icon:SetPoint("LEFT")
+            badge.name = badge:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            badge.name:SetPoint("LEFT", badge.icon, "RIGHT", 4, 0)
+            if b == 1 then
+                badge:SetPoint("LEFT")
+            else
+                badge:SetPoint("LEFT", row.badges[1], "RIGHT", 18, 0)
+            end
+            badge:EnableMouse(true)
+            badge:SetScript("OnEnter", ShowStatusTip)
+            badge:SetScript("OnLeave", function()
+                GameTooltip:Hide()
+            end)
+            row.badges[b] = badge
+        end
+
         row.notes = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         row.notes:SetTextColor(unpack(NOTES_COLOR))
-        row.notes:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 12, -2)
         row.notes:SetJustifyH("LEFT")
         row.notes:SetWordWrap(true) -- long notes too
+
+        -- Links in the notes ("needs Unending Torment step 1 first") open that
+        -- quest in the Info window.
+        row:EnableMouse(true)
+        if row.SetHyperlinksEnabled then
+            row:SetHyperlinksEnabled(true)
+        end
+        row:SetScript("OnHyperlinkEnter", function(self, link)
+            local id = tonumber(link:match("^wfmquest:(%d+)"))
+            if id then
+                GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+                GameTooltip:AddLine(ns.QuestData.GetName(id) or "Quest", 1, 1, 1)
+                GameTooltip:AddLine("Click to open it in the Info window: where to pick it up and what to do.",
+                    0.7, 0.7, 0.7, true)
+                GameTooltip:Show()
+            end
+        end)
+        row:SetScript("OnHyperlinkLeave", function()
+            GameTooltip:Hide()
+        end)
+        row:SetScript("OnHyperlinkClick", function(self, link)
+            local id = tonumber(link:match("^wfmquest:(%d+)"))
+            if id then
+                self.linkClickedAt = GetTime()
+                ns.Try(ns.QuestData.ShowInfo, id)
+            end
+        end)
         -- Up to two buttons on the right. What each does is set each time the
         -- row is drawn (button.action).
         row.buttons = {}
@@ -188,16 +409,27 @@ local function GetRow(i)
             row.buttons[b] = button
         end
         -- Clickable lines: chains open and close; some lines run a function instead.
+        -- Waits a moment first, so clicking a link in the notes doesn't also
+        -- open or close the chain.
         row:SetScript("OnMouseUp", function(self)
-            if type(self.chainKey) == "function" then
-                ns.Try(self.chainKey)
-            elseif self.chainKey then
-                ns.Try(function()
-                    local closed = ns.Compare.GetSettings().closedChains
-                    closed[self.chainKey] = (not closed[self.chainKey]) or nil
-                    UI.RenderList()
-                end)
+            if not self.chainKey then
+                return
             end
+            local clickedAt = GetTime()
+            C_Timer.After(0, function()
+                if self.linkClickedAt == clickedAt then
+                    return
+                end
+                if type(self.chainKey) == "function" then
+                    ns.Try(self.chainKey)
+                elseif self.chainKey then
+                    ns.Try(function()
+                        local closed = ns.Compare.GetSettings().closedChains
+                        closed[self.chainKey] = (not closed[self.chainKey]) or nil
+                        UI.RenderList()
+                    end)
+                end
+            end)
         end)
         page.rows[i] = row
     end
@@ -213,11 +445,22 @@ local function LevelText(level)
     return (level and level > 0) and tostring(level) or "?"
 end
 
+-- "[12]" with the number colored by how it compares to your level (see
+-- Compare.LevelColor). `text` replaces the number, e.g. "20-24" for a chain.
+local function LevelTag(level, requiredLevel, text)
+    text = text or LevelText(level)
+    local _, code = ns.Compare.LevelColor(level, requiredLevel)
+    if code then
+        text = code .. text .. "|r"
+    end
+    return "[" .. text .. "]"
+end
+
 -- Turns a list entry into its text: "[12] Unending Torment (step 2)".
 -- Inside an open chain the name is left out, since the chain line shows it.
 local function QuestText(entry, insideChain)
     local quest = entry.quest
-    local text = "[" .. LevelText(quest.level) .. "] "
+    local text = LevelTag(quest.level, quest.requiredLevel) .. " "
     if insideChain then
         if entry.step == "any order" then
             text = text .. "Step (any order)"
@@ -234,13 +477,21 @@ local function QuestText(entry, insideChain)
 end
 
 -- Turns a chain into its line: "[+] [20-24] Unending Torment (4 steps)".
+-- A closed chain also says which step is next: "(4 steps, next: step 2)".
 local function ChainText(chain, isOpen)
     local levels = LevelText(chain.level)
     if chain.maxLevel and chain.maxLevel > chain.level then
         levels = levels .. "-" .. chain.maxLevel
     end
-    return ("%s[%s]|r [%s] %s |cffcccccc(%d steps)|r"):format(
-        ns.Skin.AccentCode(), isOpen and "-" or "+", levels, chain.name, #chain.steps)
+    local next = ""
+    local first = chain.steps[1]
+    if not isOpen and first.step then
+        next = ", next: " .. first.step
+    end
+    -- Colored by the first step, the one you'd do next.
+    return ("%s[%s]|r %s %s |cffcccccc(%d steps%s)|r"):format(
+        ns.Skin.AccentCode(), isOpen and "-" or "+",
+        LevelTag(first.quest.level, first.quest.requiredLevel, levels), chain.name, #chain.steps, next)
 end
 
 -- The game's green ready-check tick and red cross, drawn inside text.
@@ -264,28 +515,62 @@ local function Extra(text)
     return EXTRA_COLOR .. text .. "|r"
 end
 
--- The lines under a quest:
---   Savvy: in your log                (white, name in class color)
---   Divinley: (check) completed
---   • needs steps 1-3 first           (grey, one line per extra note)
---   • leads to Wenikee Boltbucket
+-- The small magnifying glass at the end of a note about another quest.
+-- Hover it to see which quest; click it to open that quest in the Info window.
+local LOOK_ICON = "|TInterface\\Common\\UI-Searchbox-Icon:14:14:0:-1|t"
+
+-- The extra lines under a quest's status line, or nil if there are none:
+--   • needs Unending Torment step 1 first (magnifying glass)  (grey; click the glass)
+--   • leads to Wenikee Boltbucket                             (grey)
 local function NotesText(entry)
-    local lines = {
-        ClassColoredName(current.me, current.myClassFile) .. ": " .. entry.mine,
-        ClassColoredName(current.partner, current.theirClassFile) .. ": "
-            .. (entry.done and (CHECK_MARK .. " ") or "") .. entry.theirs,
-    }
+    local lines = {}
     for _, note in ipairs(entry.notes) do
-        table.insert(lines, Extra("• " .. note))
+        if type(note) == "table" and note.questID then
+            table.insert(lines, Extra("• " .. note.text) .. " "
+                .. ("|Hwfmquest:%d|h%s|h"):format(note.questID, LOOK_ICON))
+        else
+            table.insert(lines, Extra("• " .. (type(note) == "table" and note.text or note)))
+        end
     end
-    return table.concat(lines, "\n")
+    return #lines > 0 and table.concat(lines, "\n") or nil
+end
+
+-- Where both of you stand, for the top of the Info window:
+--   (icon) Savvy hasn't taken this quest yet and can pick it up from Thrall in Orgrimmar.
+--   (icon) Divinley has completed this quest and turned it in.
+local function StatusDetails(entry)
+    local id = entry.quest.id
+    return StatusMarkup(entry.mine.state) .. " " .. StatusSentence(
+            ClassColoredName(current.me, current.myClassFile), entry.mine, id, true)
+        .. "\n" .. StatusMarkup(entry.theirs.state) .. " " .. StatusSentence(
+            ClassColoredName(current.partner, current.theirClassFile), entry.theirs, id, false,
+            entry.mine)
+end
+
+-- Fills in a row's status line: an icon and name for you, then for them.
+local function SetStatusLine(row, entry)
+    local people = {
+        { name = current.me, classFile = current.myClassFile, standing = entry.mine, isMe = true },
+        { name = current.partner, classFile = current.theirClassFile, standing = entry.theirs },
+    }
+    for b, person in ipairs(people) do
+        local badge = row.badges[b]
+        SetStatusIcon(badge.icon, person.standing.state)
+        badge.name:SetText(ClassColoredName(person.name, person.classFile))
+        badge:SetWidth(18 + badge.name:GetStringWidth())
+        badge.tip = {
+            state = person.standing.state,
+            text = StatusSentence(person.name, person.standing, entry.quest.id, person.isMe,
+                entry.mine),
+        }
+    end
 end
 
 -- What the Go button points the TomTom arrow at, from where you stand on a quest.
 local function ArrowStage(entry)
-    if entry.mine == "ready to turn in" then
+    if entry.mine.state == "ready" then
         return "turnin"
-    elseif entry.mine == "in your log" then
+    elseif entry.mine.state == "log" then
         return "doing"
     end
     return "pickup"
@@ -303,7 +588,7 @@ function QuestButtons(entry)
     local quest = entry.quest
     local buttons = {
         { label = "Info", action = function()
-            if not ns.QuestData.ShowInfo(quest.id, NotesText(entry)) then
+            if not ns.QuestData.ShowInfo(quest.id, StatusDetails(entry)) then
                 ns.Print("The quest info window is coming in the next update.")
             end
         end },
@@ -433,12 +718,13 @@ function UI.RenderList(resetScroll)
     page.chainKeys = {} -- every chain in the list, for Expand all / Collapse all
     -- Adds one row at the current height and moves down past it.
     -- buttons, if given, is a list of up to two { label = "Share", action = function },
-    -- right to left.
-    local function AddRow(text, font, indent, notes, buttons, chainKey)
+    -- right to left. status, if given, is a quest entry: its row gets the
+    -- icons-and-names line under the text.
+    local function AddRow(text, font, indent, notes, buttons, chainKey, status)
         n = n + 1
         local row = GetRow(n)
         row.chainKey = chainKey
-        row:EnableMouse(chainKey ~= nil)
+        row.linkClickedAt = nil
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", indent, -y)
         row:SetSize(listWidth - indent, LINE_HEIGHT)
@@ -448,6 +734,17 @@ function UI.RenderList(resetScroll)
         ns.Skin.Color(row.text, font == "GameFontNormalHuge" and "accent" or "text")
         row.text:SetWidth(listWidth - indent - buttonSpace)
         row.text:SetText(text)
+        row.status:SetShown(status ~= nil)
+        if status then
+            SetStatusLine(row, status)
+        end
+        -- Notes go under the status line, or right under the text if there isn't one.
+        row.notes:ClearAllPoints()
+        if status then
+            row.notes:SetPoint("TOPLEFT", row.status, "BOTTOMLEFT", 0, -1)
+        else
+            row.notes:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 12, -2)
+        end
         row.notes:SetWidth(listWidth - indent - 12 - buttonSpace)
         row.notes:SetText(notes or "")
         row.notes:SetShown(notes ~= nil)
@@ -463,6 +760,9 @@ function UI.RenderList(resetScroll)
         row:Show()
         -- Move down past this row, however many lines its text wrapped onto.
         local height = math.max(LINE_HEIGHT, math.ceil(row.text:GetStringHeight()) + 4)
+        if status then
+            height = height + STATUS_HEIGHT
+        end
         if notes then
             height = height + math.max(NOTES_HEIGHT, math.ceil(row.notes:GetStringHeight()) + 4)
         end
@@ -477,7 +777,8 @@ function UI.RenderList(resetScroll)
             "GameFontHighlight", 12)
     end
     for _, item in ipairs(canShare) do
-        AddRow(("[%s] %s"):format(LevelText(item.level), item.name), "GameFontHighlight", 12,
+        AddRow(LevelTag(item.level, item.quest and item.quest.requiredLevel) .. " " .. item.name,
+            "GameFontHighlight", 12,
             CHECK_MARK .. " can share", { {
                 label = "Share",
                 style = "accent",
@@ -499,7 +800,8 @@ function UI.RenderList(resetScroll)
             end)
         if isOpen then
             for _, item in ipairs(cantShare) do
-                AddRow(("[%s] %s"):format(LevelText(item.level), item.name), "GameFontHighlight", 32,
+                AddRow(LevelTag(item.level, item.quest and item.quest.requiredLevel) .. " " .. item.name,
+                    "GameFontHighlight", 32,
                     CROSS_MARK .. " " .. Extra(item.reason))
             end
         end
@@ -538,22 +840,21 @@ function UI.RenderList(resetScroll)
             if item.isChain then
                 table.insert(page.chainKeys, item.key)
                 local isOpen = not closedChains[item.key]
-                -- A closed chain shows the notes of its first step left, so you see where you are.
+                -- A closed chain shows its first step left, so you see where you are.
                 local first = item.steps[1]
-                local closedNotes = NotesText(first)
-                if first.step then
-                    closedNotes = Extra("Next, " .. first.step .. ":") .. "\n" .. closedNotes
-                end
-                AddRow(ChainText(item, isOpen), "GameFontHighlight", 12,
-                    (not isOpen) and closedNotes or nil, nil, item.key)
                 if isOpen then
+                    AddRow(ChainText(item, isOpen), "GameFontHighlight", 12, nil, nil, item.key)
                     for _, step in ipairs(item.steps) do
                         AddRow(QuestText(step, true), "GameFontHighlight", 32, NotesText(step),
-                            QuestButtons(step))
+                            QuestButtons(step), nil, step)
                     end
+                else
+                    AddRow(ChainText(item, isOpen), "GameFontHighlight", 12, NotesText(first), nil,
+                        item.key, first)
                 end
             else
-                AddRow(QuestText(item), "GameFontHighlight", 12, NotesText(item), QuestButtons(item))
+                AddRow(QuestText(item), "GameFontHighlight", 12, NotesText(item), QuestButtons(item),
+                    nil, item)
             end
         end
     end
@@ -605,6 +906,7 @@ local function BuildFilters()
 
     -- One checkbox per kind of quest.
     filters.checks = {}
+    local widest = 0 -- the longest checkbox line, to size the panel
     for i, kind in ipairs(ns.Compare.KINDS) do
         local check = ns.Skin.CheckButton(filters)
         check:SetPoint("TOPLEFT", 18, -72 - (i - 1) * 24)
@@ -612,6 +914,7 @@ local function BuildFilters()
         local label = filters:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         label:SetPoint("LEFT", check, "RIGHT", 8, 0)
         label:SetText(kind.label)
+        widest = math.max(widest, 18 + check:GetWidth() + 8 + label:GetStringWidth())
         check:SetScript("OnClick", function(self)
             ns.Try(function()
                 ns.Compare.GetSettings().kinds[self.kind] = self:GetChecked() and true or false
@@ -620,6 +923,8 @@ local function BuildFilters()
         end)
         filters.checks[i] = check
     end
+    -- Wide enough for the longest line, plus a margin on the right.
+    filters:SetWidth(math.max(FILTERS_WIDTH, math.ceil(widest) + 18))
 
     local hiddenTop = -72 - #ns.Compare.KINDS * 24 - 14
     local hiddenLabel = filters:CreateFontString(nil, "OVERLAY", "GameFontHighlight")

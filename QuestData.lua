@@ -224,6 +224,38 @@ function QuestData.GetPlaces(id, stage)
     return places
 end
 
+-- "Thrall in Orgrimmar": the first NPC or object in a list, and the zone it's in.
+local function FirstWho(npcs, objects)
+    local thing = (npcs and npcs[1] and QuestData.GetNPC(npcs[1]))
+        or (objects and objects[1] and QuestData.GetObject(objects[1]))
+    if not (thing and thing.name) then
+        return nil
+    end
+    local area = thing.where and next(thing.where)
+    local zone = area and QuestData.GetZoneName(area)
+    return zone and (thing.name .. " in " .. zone) or thing.name
+end
+
+-- Who gives a quest, for hover text: "Thrall in Orgrimmar", or for a quest
+-- that starts from an item, "an item: Sealed Letter". nil if we don't know.
+function QuestData.GiverText(id)
+    local quest = ns.Data and ns.Data.quests[id]
+    local starts = quest and quest.starts or EMPTY
+    local who = FirstWho(starts.npc, starts.object)
+    if not who and starts.item and starts.item[1] then
+        local item = QuestData.GetItem(starts.item[1])
+        who = item and item.name and ("an item: " .. item.name)
+    end
+    return who
+end
+
+-- Who you hand a quest in to: "Thrall in Orgrimmar". nil if we don't know.
+function QuestData.EnderText(id)
+    local quest = ns.Data and ns.Data.quests[id]
+    local ends = quest and quest.ends or EMPTY
+    return FirstWho(ends.npc, ends.object)
+end
+
 ---------------------------------------------------------------------------
 -- TomTom arrows
 ---------------------------------------------------------------------------

@@ -391,18 +391,58 @@ local function Render(resetScroll)
         Line(title, { font = "GameFontNormalLarge", color = "accent", gap = 10 })
     end
 
-    -- Header: level, zone and status.
-    local header = ("Level %s"):format(data.level and data.level > 0 and data.level or "?")
-    if data.reqLevel and data.reqLevel > 0 then
-        header = header .. Grey((" · you need level %d"):format(data.reqLevel))
+    -- Header: level (colored by how it compares to yours), zone and status.
+    --   Level 24 quest · you need level 17      (red: you can't take it yet)
+    --   Level 24 quest · from level 17          (yellow / green)
+    --   Level 8 quest · low level               (grey)
+    --   Zone: The Barrens
+    local header
+    if data.level and data.level > 0 then
+        local color, code = ns.Compare.LevelColor(data.level, data.reqLevel)
+        header = code .. ("Level %d quest"):format(data.level) .. "|r"
+        if color == "red" then
+            header = header .. code .. (" · you need level %d"):format(data.reqLevel) .. "|r"
+        elseif color == "grey" then
+            header = header .. Grey(" · low level")
+        elseif data.reqLevel and data.reqLevel > 0 then
+            header = header .. Grey((" · from level %d"):format(data.reqLevel))
+        end
+    else
+        header = "Level unknown"
     end
     Line(header)
-    Line(Grey((data.group or "") .. (data.repeatable and " · repeatable" or "")))
+    Line(Grey("Zone: " .. (data.group or "unknown") .. (data.repeatable and " · repeatable" or "")))
     if shownStatus then
         Line(shownStatus, { gap = 6 })
     end
 
-    local logIndex = LogIndex(shownId)
+    -- Only quests really in your log have progress, rewards and story text.
+    local inLog = false
+    for _, id in ipairs((ns.GetAcceptedQuestIDs())) do
+        if id == shownId then
+            inLog = true
+            break
+        end
+    end
+    local logIndex = inLog and LogIndex(shownId)
+
+    -- How many of something an objective needs, e.g. 8 for "Bristleback Quilboar
+    -- slain: 0/8". Our data doesn't have counts, but the game often knows them
+    -- (even for quests you don't have yet), matched here by name.
+    local gameObjectives = C_QuestLog and C_QuestLog.GetQuestObjectives
+        and C_QuestLog.GetQuestObjectives(shownId) or EMPTY
+    local function Count(name)
+        if not name then
+            return ""
+        end
+        for _, objective in ipairs(gameObjectives) do
+            if objective.text and objective.numRequired and objective.numRequired > 0
+                    and objective.text:find(name, 1, true) then
+                return (" (%d)"):format(objective.numRequired)
+            end
+        end
+        return ""
+    end
 
     -- Your progress, live from the quest log.
     if logIndex then
@@ -461,14 +501,14 @@ local function Render(resetScroll)
         for _, kill in ipairs(objectives.kill or EMPTY) do
             local npc = QD.GetNPC(kill[1])
             local name = kill[2] or (npc and npc.name) or "?"
-            Line("Kill: " .. name, { indent = 8, gap = 4, places = QD.NPCPlaces({ kill[1] }), title = name })
+            Line("Kill: " .. name .. Count(name), { indent = 8, gap = 4, places = QD.NPCPlaces({ kill[1] }), title = name })
             local where = npc and WhereText(npc.where)
             if where then
                 Line(Grey(where), { indent = 16 })
             end
         end
         for _, credit in ipairs(objectives.credit or EMPTY) do
-            Line((credit[2] or ("Defeat " .. Names(credit[1], QD.GetNPC, 3))), { indent = 8, gap = 4,
+            Line((credit[2] or ("Defeat " .. Names(credit[1], QD.GetNPC, 3))) .. Count(credit[2]), { indent = 8, gap = 4,
                 places = QD.NPCPlaces(credit[1]), title = credit[2] })
             local where = WhereText(EntityWhere(credit[1], QD.GetNPC))
             if where then
@@ -478,7 +518,7 @@ local function Render(resetScroll)
         for _, object in ipairs(objectives.object or EMPTY) do
             local thing = QD.GetObject(object[1])
             local name = object[2] or (thing and thing.name) or "?"
-            Line("Use: " .. name, { indent = 8, gap = 4, places = QD.ObjectPlaces({ object[1] }), title = name })
+            Line("Use: " .. name .. Count(name), { indent = 8, gap = 4, places = QD.ObjectPlaces({ object[1] }), title = name })
             local where = thing and WhereText(thing.where)
             if where then
                 Line(Grey(where), { indent = 16 })
@@ -487,7 +527,7 @@ local function Render(resetScroll)
         for _, entry in ipairs(objectives.item or EMPTY) do
             local item = QD.GetItem(entry[1])
             local name = entry[2] or (item and item.name) or "?"
-            Line("Collect: " .. name, { indent = 8, gap = 4, places = QD.ItemPlaces({ entry[1] }), title = name })
+            Line("Collect: " .. name .. Count(name), { indent = 8, gap = 4, places = QD.ItemPlaces({ entry[1] }), title = name })
             if item and item.drops then
                 Line(Grey("Drops from " .. Names(item.drops, QD.GetNPC, 4)), { indent = 16 })
                 local where = WhereText(EntityWhere(item.drops, QD.GetNPC))

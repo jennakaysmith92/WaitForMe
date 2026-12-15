@@ -194,14 +194,16 @@ local function TryFinish()
         return
     end
     local partner, mine, theirs = session.partner, session.mine, session.theirs
-    -- Their race and class let us leave out quests they can't do.
-    local race, class
+    -- Their race and class let us leave out quests they can't do; their level
+    -- says which quests they could pick up.
+    local race, class, level
     local _, unit = FindGroupMember(partner)
     if unit then
         race = select(3, UnitRace(unit))
         class = select(3, UnitClass(unit))
+        level = UnitLevel(unit)
     end
-    ns.SaveCompare(partner, mine, theirs, race, class)
+    ns.SaveCompare(partner, mine, theirs, race, class, level)
     Finish(("Compare with %s finished. Your lists are in the Wait For Me window."):format(partner))
     if ns.UI then
         ns.Try(ns.UI.ShowPartner, partner)

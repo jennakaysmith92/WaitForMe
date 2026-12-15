@@ -195,7 +195,7 @@ end
 
 -- Stores the result of a finished compare for the current character.
 -- race and class are the partner's race and class IDs (nil if unknown).
-function ns.SaveCompare(partner, mine, theirs, race, class)
+function ns.SaveCompare(partner, mine, theirs, race, class, level)
     local me = UnitName("player")
     WaitForMeDB.compares[me] = WaitForMeDB.compares[me] or {}
     WaitForMeDB.compares[me][partner] = {
@@ -204,6 +204,7 @@ function ns.SaveCompare(partner, mine, theirs, race, class)
         theirs = theirs,
         race = race,
         class = class,
+        level = level, -- their level when you compared
     }
 end
 

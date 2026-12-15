@@ -65,6 +65,36 @@ function Compare.GetLevelRange()
     return min, max
 end
 
+-- How many levels below yours a quest is still worth doing; lower is grey.
+local LOW_LEVEL_GAP = 7
+
+-- The color for a quest's level number, from where your level stands:
+--   "red"    - you can't take it yet (below its required level)
+--   "yellow" - it's above your level
+--   "green"  - your level, down to 6 below
+--   "grey"   - 7 or more below your level: a low level quest
+-- Returns the color name and its text color code. nil for an unknown level.
+local LEVEL_COLORS = {
+    red = "|cffff3333", yellow = "|cffffd100", green = "|cff40d040", grey = "|cff9d9d9d",
+}
+function Compare.LevelColor(level, requiredLevel)
+    if not level or level <= 0 then
+        return nil
+    end
+    local myLevel = UnitLevel("player") or 1
+    local color
+    if requiredLevel and requiredLevel > 0 and myLevel < requiredLevel then
+        color = "red"
+    elseif level > myLevel then
+        color = "yellow"
+    elseif level > myLevel - LOW_LEVEL_GAP then
+        color = "green"
+    else
+        color = "grey"
+    end
+    return color, LEVEL_COLORS[color]
+end
+
 function Compare.IsKindShown(kind)
     return Compare.GetSettings().kinds[kind] ~= false
 end
@@ -182,7 +212,7 @@ local function NumberChainSteps(entries)
                     if entry.quest.group ~= first.quest.group then
                         entry.home = first.quest.group
                         entry.homeKind = first.quest.kind
-                        table.insert(entry.notes, 1, "given in " .. entry.quest.group)
+                        table.insert(entry.notes, 1, "Given in " .. entry.quest.group .. ".")
                     end
                 end
             end
@@ -227,24 +257,86 @@ local function EarliestUndoneStep(id, name, done)
     return current
 end
 
--- Describes a prerequisite you still need, e.g. "needs The Barrens Oases first"
--- or, for earlier steps of the same chain, "needs steps 1-3 first".
-local function PrerequisiteNote(quest, missingID, done)
+-- Who a reason is about. who is { isMe = true } for you, or { name = "Divinley" }.
+--   "You need" / "Divinley needs"
+local function Needs(who)
+    return who.isMe and "You need" or (who.name .. " needs")
+end
+--   "your" / "Divinley's"
+local function Whose(who)
+    return who.isMe and "your" or (who.name .. "'s")
+end
+
+-- Says which earlier quest someone still needs, as whole sentences:
+--   "You need The Barrens Oases first."
+--   "Divinley needs Unending Torment steps 1-3 first."
+-- If that quest is already in their log, a second sentence says how far along:
+--   "You need Gann's Reclamation first. It's in your log, ready to turn in."
+--   "You need Weapons of Choice first. It's in your log, not finished yet."
+-- Also returns the quest to open in the Info window to go get it: the missing
+-- quest, or for a chain the earliest step not done yet.
+local function PrerequisiteNote(quest, missingID, done, log, ready, who)
     local name = ns.QuestData.GetName(missingID)
     if not name then
-        return "needs an earlier quest first"
+        return Needs(who) .. " an earlier quest first.", nil
     end
+    local what, openID = name, missingID
     if name == quest.name then
-        -- An earlier step of the same chain: say every step you still need,
-        -- e.g. "needs steps 1-3 first", not just the one right before.
+        -- An earlier step of the same chain: say every step still needed,
+        -- e.g. "steps 1-3", not just the one right before.
+        local earliest = EarliestUndoneStep(missingID, name, done)
         local last = ChainDepth(missingID, name) + 1
-        local first = ChainDepth(EarliestUndoneStep(missingID, name, done), name) + 1
+        local first = ChainDepth(earliest, name) + 1
         if first < last then
-            return ("needs steps %d-%d first"):format(first, last)
+            what = ("%s steps %d-%d"):format(name, first, last)
+        else
+            what = ("%s step %d"):format(name, last)
         end
-        return ("needs step %d first"):format(last)
+        openID = earliest
     end
-    return ("needs %s first"):format(name)
+    local text = ("%s %s first."):format(Needs(who), what)
+    -- The quest to do next is the one we'd open; is it already in their log?
+    if ready and ready[openID] then
+        text = text .. (" It's in %s log, ready to turn in."):format(Whose(who))
+    elseif log and log[openID] then
+        text = text .. (" It's in %s log, not finished yet."):format(Whose(who))
+    end
+    return text, openID
+end
+
+-- Where one person stands on a quest:
+--   { state, reason, reasonID }
+-- state is "done", "ready" (objectives finished, not turned in), "log" (taken,
+-- not finished), "available" (not taken, can pick it up) or "blocked" (not
+-- taken, can't pick it up yet). For "blocked", reason says why in whole
+-- sentences ("You need Gann's Reclamation first."), and reasonID is the quest
+-- to go get first, if that's the reason.
+-- who is { isMe = true } or { name = "Divinley" } (see Needs).
+-- level, race and class may be nil when we don't know them; they're skipped.
+local function Standing(quest, done, log, ready, who, level, race, class)
+    local id = quest.id
+    if done[id] then
+        return { state = "done" }
+    elseif ready[id] then
+        return { state = "ready" }
+    elseif log[id] then
+        return { state = "log" }
+    end
+    if not (Allows(quest.races, race) and Allows(quest.classes, class)) then
+        local whose = Whose(who)
+        return { state = "blocked",
+                 reason = whose:sub(1, 1):upper() .. whose:sub(2) .. " race or class can't take it." }
+    end
+    local missing = MissingPrerequisite(quest, done)
+    if missing then
+        local reason, reasonID = PrerequisiteNote(quest, missing, done, log, ready, who)
+        return { state = "blocked", reason = reason, reasonID = reasonID }
+    end
+    if quest.requiredLevel and level and level > 0 and level < quest.requiredLevel then
+        return { state = "blocked",
+                 reason = ("%s to be level %d."):format(Needs(who), quest.requiredLevel) }
+    end
+    return { state = "available" }
 end
 
 -- Puts the steps of each chain under one line, so a group's list holds plain
@@ -336,7 +428,7 @@ function Compare.BuildShare(partner)
             elseif missing then
                 local missingName = ns.QuestData.GetName(missing)
                 if missingName == name then
-                    item.reason = ("they need step %d first"):format(ChainDepth(missing, name) + 1)
+                    item.reason = ("they need %s step %d first"):format(name, ChainDepth(missing, name) + 1)
                 else
                     item.reason = ("they need %s first"):format(missingName or "an earlier quest")
                 end
@@ -421,6 +513,9 @@ function Compare.Build(partner)
     local theirReady = ToSet(saved.theirs.ready) -- older saves don't have this
     local _, _, myRace = UnitRace("player")
     local _, _, myClass = UnitClass("player")
+    -- Their level: live if they're in your group, otherwise from the compare.
+    local unit = ns.FindGroupUnit(partner)
+    local theirLevel = (unit and UnitLevel(unit)) or saved.level
 
     local settings = Compare.GetSettings()
     local minLevel, maxLevel = Compare.GetLevelRange()
@@ -479,37 +574,24 @@ function Compare.Build(partner)
         end
         included[id] = true
 
-        -- Where each of you stands on it. The list draws these as one line each,
-        -- with your names in class colors.
-        --   mine   - "not started", "in your log" or "ready to turn in"
-        --   theirs - "completed", "in their log", "ready to turn in", ...
-        --   done   - true if they completed it (drawn with a check mark)
+        -- Where each of you stands on it (see Standing). The list draws each as
+        -- an icon with your name beside it.
+        --   mine, theirs - { state, reason, reasonID }
+        --   notes        - extra lines under the quest; a note is either text,
+        --                  or { text, questID } for a quest you can click to open
         local entry = { quest = quest, notes = {} }
-        if myReady[id] then
-            entry.mine = "ready to turn in"
-        elseif myLog[id] then
-            entry.mine = "in your log"
-        else
-            entry.mine = "not started"
-        end
-        if theirDone[id] then
-            entry.theirs, entry.done = "completed", true
-        elseif theirReady[id] then
-            entry.theirs = "ready to turn in"
-        elseif theirLog[id] then
-            entry.theirs = myLog[id] and "in their log" or "in their log, ask them to share"
-        else
-            entry.theirs = "not started"
-        end
+        entry.mine = Standing(quest, myDone, myLog, myReady, { isMe = true }, UnitLevel("player"))
+        entry.theirs = Standing(quest, theirDone, theirLog, theirReady, { name = partner }, theirLevel,
+            saved.race, saved.class)
         -- For quests in your log they don't have: can you share it with them?
         local share = shareInfo[id]
         if share then
-            table.insert(entry.notes, share.canShare and "you can share it"
-                or ("can't share it: " .. share.reason))
+            table.insert(entry.notes, share.canShare and "You can share it with them."
+                or ("You can't share it yet: " .. share.reason .. "."))
         end
-        local missing = MissingPrerequisite(quest, myDone)
-        if missing and not myLog[id] then
-            table.insert(entry.notes, PrerequisiteNote(quest, missing, myDone))
+        -- What you need to do before you can pick it up, clickable when it's a quest.
+        if entry.mine.state == "blocked" then
+            table.insert(entry.notes, { text = entry.mine.reason, questID = entry.mine.reasonID })
         end
 
         table.insert(entries, entry)
@@ -545,7 +627,7 @@ function Compare.Build(partner)
                 and not theirDone[nextID] and not theirLog[nextID] then
             local nextName = ns.QuestData.GetName(nextID)
             if nextName and nextName ~= entry.quest.name then
-                table.insert(entry.notes, "leads to " .. nextName)
+                table.insert(entry.notes, { text = "Leads to " .. nextName .. ".", questID = nextID })
             end
         end
     end

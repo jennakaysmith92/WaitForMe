@@ -49,6 +49,25 @@ Decided 2026-12-13. License is now GPLv3 so we can ship Questie's quest data, wi
 4. **Built 2026-12-13 (InfoPanel.lua), testing.** Also shows the quest's items in your bags and live progress. Info window, on the right side (shares the spot with Filters). Always ours, never Questie's. Shows: pick up, what to do and where, turn in (each with Go), requirements, rewards (reputation from the data; items/gold/XP from the game when the quest is in your log), and the quest chain.
 5. Release v0.2.0: Questie no longer required.
 
+## Next: icons, My list, to-dos (decided 2026-12-15)
+Versions: we keep the v2.x.x numbering (v2.0.0 and v2.1.0 are out). New features bump the middle number (v2.2.0), fixes the last (v2.2.1).
+1. **Built 2026-12-15, testing.** **Status icons and clickable prerequisites.** Each quest shows a small game icon per person, with the name beside it, instead of two lines of text. Hovering an icon explains it; a "?" at the top of the list explains them all.
+   - Green check: completed ("Divinley has completed this quest and turned it in.")
+   - Yellow ?: ready to turn in ("Savvy has finished the objectives. Turn it in to Thrall in Orgrimmar.")
+   - Scroll: in their log, not finished.
+   - Yellow !: not taken yet and can pick it up ("Savvy can pick this up from Thrall in Orgrimmar.")
+   - Grey !: not taken yet and can't pick it up yet, with the reason ("needs Unending Torment step 1 first").
+   Notes like "needs step 1 first" get a small magnifying glass at the end: hover it to see the quest, click it to open that quest in the Info window (with Go), so you never need Questie to find it. Tested and liked 2026-12-15.
+   **Feedback round 2 (2026-12-15), built, testing:** the note text itself is plain (only the glass is clickable). Level numbers are colored, in the list and the Info window: red = you can't take it yet, yellow = above your level, green = your level down to 6 below, grey = 7+ below ("low level"); the legend explains them. Info window: "Your progress" only for quests really in your log; "What to do" shows counts, e.g. "Collect: Razormane Backstabber (1)", when the game knows them (our data has no counts); header reads "Level 24 quest · from level 17" and "Zone: The Barrens".
+   **Wording (2026-12-15):** reasons always say who: "You need Gann's Reclamation first." / "Divinley needs ... first." If that quest is already in their log, a second sentence: "It's in your log, ready to turn in." / "It's in your log, not finished yet." "Leads to ..." notes get the magnifying glass too. The hover on their scroll only says "Ask them to share it" when you could accept it; otherwise "They can't share it with you yet." plus your reason.
+   Level colors: rules to be revisited after research on when quest XP drops (Classic: full XP to 5 below, then 80/60/40/20/10%).
+2. **My list tab.** Nothing goes on it by itself; you add things: a "+" to the left of a quest, and an "Add all quests I'm missing" button on a partner's tab. Earlier chain steps a quest needs come along with it. Remove, up/down arrows to put it in order, "x of N done", and quests tick off on turn-in. Right-click a quest for a small menu (Add to my list, Hide, Info).
+   - **Hide** takes a quest off the compare lists, search and "Add all" (a "N hidden, show" line brings them back). **Remove** takes it off My list.
+3. **Custom to-dos and quest search** (works solo, no partner needed). A to-do is a task with sub-tasks, e.g. "Leatherworking to 125" with "Farm Thick Leather" and "Craft 20 Heavy Armor Kits" under it. Sub-tasks you tick off yourself (the one exception to "never by hand"); goals the game can check tick off by themselves: profession skill, items in your bags, character level. Quest search: find any quest and add it to My list.
+4. Later:
+   - **Dungeon helper.** On entering a dungeon, share its quests with the group (only the sharer needs Wait For Me; must test the client allows sharing without a click; a second exception to "share only on click"; a setting). If nobody has a quest, say who hasn't done it and where to get it (only works for players who have Wait For Me). By default show it only to you or whisper; posting in party chat is a setting, and only one copy of the addon in the group posts.
+   - A small on-screen box showing your top one or two My list items.
+
 ## Later
 - Appearance options (the flat look from `Skin.lua` came first, 2026-12-12): let players pick the accent color, background opacity, and whether to follow EllesmereUI's accent. All colors are already in `Skin.colors`.
 - Level range settings: let players choose and save how many levels below and above their own level the list covers (e.g. 3 below to 8 above), so the range keeps following them as they level. Today the boxes save fixed numbers, and the default is 6 below to 5 above.
