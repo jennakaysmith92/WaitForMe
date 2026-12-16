@@ -39,6 +39,7 @@ local LEVELS_ABOVE = 5
 --   kinds        - [kind] = false for kinds switched off
 --   hiddenGroups - [zone name] = true for zones hidden with their Hide button
 --   closedChains - [chain key] = true for chains you've closed (chains start open)
+--   hiddenQuests - [quest ID] = true for quests you've hidden from the lists
 function Compare.GetSettings()
     WaitForMeDB.settings = WaitForMeDB.settings or {}
     local me = UnitName("player")
@@ -52,6 +53,7 @@ function Compare.GetSettings()
     end
     -- Added after the first saves, so older settings may not have it yet.
     settings.closedChains = settings.closedChains or {}
+    settings.hiddenQuests = settings.hiddenQuests or {}
     settings.openChains = nil -- from a test version where chains started closed
     return settings
 end
@@ -97,6 +99,15 @@ end
 
 function Compare.IsKindShown(kind)
     return Compare.GetSettings().kinds[kind] ~= false
+end
+
+-- Hidden quests stay off the compare lists, their search and "Add all".
+function Compare.IsHidden(id)
+    return Compare.GetSettings().hiddenQuests[id] == true
+end
+
+function Compare.SetHidden(id, hidden)
+    Compare.GetSettings().hiddenQuests[id] = hidden or nil
 end
 
 ---------------------------------------------------------------------------
@@ -339,6 +350,105 @@ local function Standing(quest, done, log, ready, who, level, race, class)
     return { state = "available" }
 end
 
+-- Your own quests, read fresh from the game, as quick lookups:
+--   { done = set, log = set, ready = set }
+function Compare.MyQuestSets()
+    local logList, readyList = ns.GetAcceptedQuestIDs()
+    return { done = ToSet(ns.GetCompletedQuestIDs()), log = ToSet(logList), ready = ToSet(readyList) }
+end
+
+-- True if your race and class may do this quest.
+function Compare.CanIDo(quest)
+    local _, _, race = UnitRace("player")
+    local _, _, class = UnitClass("player")
+    return Allows(quest.races, race) and Allows(quest.classes, class)
+end
+
+-- Where you stand on a quest (see Standing), from Compare.MyQuestSets().
+function Compare.MyStanding(quest, sets)
+    local _, _, race = UnitRace("player")
+    local _, _, class = UnitClass("player")
+    return Standing(quest, sets.done, sets.log, sets.ready, { isMe = true }, UnitLevel("player"),
+        race, class)
+end
+
+-- A partner's quests from your saved compare with them (kept current by live
+-- updates while you're grouped), as quick lookups like MyQuestSets, plus what
+-- Standing needs to know about them. nil if you haven't compared with them.
+function Compare.PartnerSets(partner)
+    local saved = Compare.GetSaved(partner)
+    if not saved then
+        return nil
+    end
+    local unit = ns.FindGroupUnit(partner)
+    return {
+        done = ToSet(saved.theirs.completed),
+        log = ToSet(saved.theirs.accepted),
+        ready = ToSet(saved.theirs.ready),
+        name = partner,
+        level = (unit and UnitLevel(unit)) or saved.level,
+        race = saved.race,
+        class = saved.class,
+    }
+end
+
+-- Where a partner stands on a quest, from Compare.PartnerSets(partner).
+function Compare.PartnerStanding(quest, sets)
+    return Standing(quest, sets.done, sets.log, sets.ready, { name = sets.name }, sets.level,
+        sets.race, sets.class)
+end
+
+-- Every quest you still need to finish before you can pick up quest `id`,
+-- earliest first, so they read in the order you'd do them. Follows the
+-- prerequisites all the way back. When any one of several quests will do, it
+-- picks the first one your race and class can take. `id` itself isn't included.
+function Compare.NeededFirst(id, done)
+    local _, _, myRace = UnitRace("player")
+    local _, _, myClass = UnitClass("player")
+    local list, visited, listed = {}, {}, {}
+
+    local function Walk(questID, depth)
+        if depth > 50 or visited[questID] then
+            return -- a chain is never this long; stops data that loops
+        end
+        visited[questID] = true
+        local quest = ns.QuestData.Get(questID)
+        if not quest then
+            return
+        end
+        local needed = {}
+        for _, before in ipairs(quest.preGroup) do
+            if not done[before] then
+                table.insert(needed, before)
+            end
+        end
+        -- Any one of preSingle will do; nothing is needed if one is done already.
+        local anyDone, pick = false, nil
+        for _, before in ipairs(quest.preSingle) do
+            if done[before] then
+                anyDone = true
+            end
+            local option = ns.QuestData.Get(before)
+            if not pick and option and Allows(option.races, myRace) and Allows(option.classes, myClass) then
+                pick = before
+            end
+        end
+        if #quest.preSingle > 0 and not anyDone then
+            table.insert(needed, pick or quest.preSingle[1])
+        end
+        for _, before in ipairs(needed) do
+            Walk(before, depth + 1)
+            if not listed[before] then
+                listed[before] = true
+                table.insert(list, before)
+            end
+        end
+    end
+
+    Walk(id, 0)
+    return list
+end
+
 -- Puts the steps of each chain under one line, so a group's list holds plain
 -- quests and chains. A chain with only one step left is shown as a plain quest.
 -- Sorted lowest level first, then by name; a chain's steps go in step order.
@@ -499,6 +609,7 @@ end
 --   unknown  - left out: hidden markers, or quests our data doesn't know
 --   cantDo   - left out: your race or class can't do them
 --   filtered - left out by your level range, kinds or hidden zones
+--   hidden   - quests you hid (their quest info), lowest level first
 function Compare.Build(partner)
     local saved = Compare.GetSaved(partner)
     if not saved then
@@ -526,7 +637,7 @@ function Compare.Build(partner)
 
     local result = { partner = partner, time = saved.time, groups = {},
                      me = UnitName("player"), myClassFile = myClassFile, theirClassFile = theirClassFile,
-                     count = 0, unknown = 0, cantDo = 0, filtered = 0 }
+                     count = 0, unknown = 0, cantDo = 0, filtered = 0, hidden = {} }
     local entries, byGroup = {}, {}
     local seen = {}     -- [id] = true once looked at
     local included = {} -- [id] = true if it's in the list
@@ -556,6 +667,11 @@ function Compare.Build(partner)
         end
         if not (Allows(quest.races, myRace) and Allows(quest.classes, myClass)) then
             result.cantDo = result.cantDo + 1
+            return
+        end
+        -- Quests you hid stay out, even ones in your log and earlier chain steps.
+        if settings.hiddenQuests[id] then
+            table.insert(result.hidden, quest)
             return
         end
         -- Quests in your log always show, so you can see what you're working on.
@@ -669,6 +785,12 @@ function Compare.Build(partner)
         group.count = #group.quests
         group.items = GatherChains(group)
     end
+    table.sort(result.hidden, function(a, b)
+        if (a.level or 0) ~= (b.level or 0) then
+            return (a.level or 0) < (b.level or 0)
+        end
+        return a.name < b.name
+    end)
 
     return result
 end

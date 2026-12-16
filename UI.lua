@@ -2,6 +2,7 @@
 --
 -- The window has a row of tabs across the top:
 --   "Compare"       - pick a group member to compare with, and watch it happen
+--   "My list"       - the quests you've chosen to catch up on (see MyListPage.lua)
 --   one per partner - your catch-up list from that person (see ListPage.lua)
 --
 -- The minimap button uses two shared libraries, fetched through LibStub:
@@ -26,7 +27,10 @@ local MAX_PARTY_BUTTONS = 4      -- a party has at most 4 other players
 local REFRESH_INTERVAL = 0.1     -- seconds between countdown updates
 
 local window       -- built the first time it's opened
-UI.selected = nil  -- the partner whose tab is open, or nil for the Compare tab
+-- The open tab: a partner's name, UI.MYLIST, or nil for the Compare tab.
+-- (Player names can't contain "*", so this never clashes with a partner.)
+UI.MYLIST = "*mylist*"
+UI.selected = nil
 
 -- Returns the window if it has been built, else nil.
 function UI.GetWindow()
@@ -244,12 +248,20 @@ end
 -- Tabs
 ---------------------------------------------------------------------------
 
--- Remakes the tab row: "Compare", then one tab per person you've compared with.
+-- Remakes the tab row: "Compare", "My list", then one tab per person you've
+-- compared with.
 local function RefreshTabs()
     local f = window
-    local labels = { "Compare" }
+    local labels = { "Compare", "My list" }
+    local keys = { false, UI.MYLIST } -- what each tab opens (false: Compare)
+    -- "My list (9)": how many quests on it are left to do.
+    local done, total = ns.MyList.Progress()
+    if total > done then
+        labels[2] = ("My list (%d)"):format(total - done)
+    end
     for _, name in ipairs(ns.Compare.GetPartners()) do
         labels[#labels + 1] = name
+        keys[#keys + 1] = name
     end
 
     local x = 10
@@ -265,8 +277,9 @@ local function RefreshTabs()
             end
             f.tabs[i] = tab
         end
-        tab.partner = (i > 1) and label or nil
-        tab:SetClosable(tab.partner ~= nil) -- every tab but Compare can be closed
+        tab.partner = keys[i] or nil
+        -- Partner tabs can be closed; Compare and My list always stay.
+        tab:SetClosable(tab.partner ~= nil and tab.partner ~= UI.MYLIST)
         tab:SetLabel(label)
         tab:ClearAllPoints()
         tab:SetPoint("TOPLEFT", x, -30)
@@ -277,6 +290,13 @@ local function RefreshTabs()
     end
     for i = #labels + 1, #f.tabs do
         f.tabs[i]:Hide()
+    end
+end
+
+-- Updates the tab row (e.g. the count on "My list") if the window is open.
+function UI.RefreshTabs()
+    if window and window:IsShown() then
+        RefreshTabs()
     end
 end
 
@@ -300,18 +320,109 @@ function UI.ShowPage()
         return
     end
     RefreshTabs()
-    if UI.selected then
+    if UI.selected == UI.MYLIST then
         window.comparePage:Hide()
+        window.listPage:Hide()
+        window.myListPage:Show()
+        UI.RenderMyList(true)
+    elseif UI.selected then
+        window.comparePage:Hide()
+        window.myListPage:Hide()
         window.listPage:Show()
         UI.RenderList(true)
     else
         window.listPage:Hide()
+        window.myListPage:Hide()
         UI.HideFilters()
         if UI.HideQuestInfo then
             UI.HideQuestInfo()
         end
         window.comparePage:Show()
         UI.Refresh()
+    end
+end
+
+---------------------------------------------------------------------------
+-- The right-click menu
+---------------------------------------------------------------------------
+
+local MENU_WIDTH = 170
+local menu -- built the first time it's needed
+
+-- Shows a small menu at the mouse. items is a list of
+-- { label = "Add to My list", action = function }. Clicking one runs it and
+-- closes the menu; so does clicking anywhere else, or pressing Escape.
+function UI.ShowMenu(title, items)
+    if not menu then
+        menu = CreateFrame("Frame", "WaitForMeMenu", UIParent)
+        menu:SetFrameStrata("FULLSCREEN_DIALOG")
+        menu:SetClampedToScreen(true)
+        menu:EnableMouse(true)
+        ns.Skin.Panel(menu, ns.Skin.colors.panel)
+        menu.title = menu:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        menu.title:SetPoint("TOPLEFT", 8, -7)
+        menu.title:SetPoint("TOPRIGHT", -8, -7)
+        menu.title:SetJustifyH("LEFT")
+        menu.title:SetWordWrap(false)
+        ns.Skin.Color(menu.title, "accent")
+        menu.buttons = {}
+        tinsert(UISpecialFrames, "WaitForMeMenu") -- Escape closes it
+        -- A click anywhere outside the menu closes it. (Older clients don't have
+        -- this event, so we ask carefully.)
+        pcall(menu.RegisterEvent, menu, "GLOBAL_MOUSE_DOWN")
+        menu:SetScript("OnEvent", function(self)
+            if self:IsShown() and not self:IsMouseOver() then
+                self:Hide()
+            end
+        end)
+        -- It also closes after the mouse has been away from it for a moment.
+        menu:SetScript("OnUpdate", function(self, elapsed)
+            if self:IsMouseOver(8, -8, -8, 8) then
+                self.away = 0
+            else
+                self.away = (self.away or 0) + elapsed
+                if self.away > 1.5 then
+                    self:Hide()
+                end
+            end
+        end)
+    end
+    menu.away = 0
+
+    menu.title:SetText(title or "")
+    for i, item in ipairs(items) do
+        local button = menu.buttons[i]
+        if not button then
+            button = MakeButton(menu, MENU_WIDTH - 12, "", function(self)
+                menu:Hide()
+                if self.action then
+                    self.action()
+                end
+            end)
+            button:SetHeight(20)
+            button:SetPoint("TOPLEFT", 6, -22 - (i - 1) * 22)
+            menu.buttons[i] = button
+        end
+        button:SetText(item.label)
+        button.action = item.action
+        button:Show()
+    end
+    for i = #items + 1, #menu.buttons do
+        menu.buttons[i]:Hide()
+    end
+    menu:SetSize(MENU_WIDTH, 22 + #items * 22 + 6)
+
+    -- Open with its top left corner at the mouse.
+    local x, y = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale()
+    menu:ClearAllPoints()
+    menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale - 4, y / scale + 4)
+    menu:Show()
+end
+
+function UI.HideMenu()
+    if menu then
+        menu:Hide()
     end
 end
 
@@ -367,6 +478,7 @@ local function BuildWindow()
     f.tabs = {}
     f.comparePage = BuildComparePage(f)
     f.listPage = UI.BuildListPage(f)
+    f.myListPage = UI.BuildMyListPage(f)
 
     f:SetScript("OnShow", function()
         f.comparePage.count:SetFormattedText("You have completed %d quests.", #ns.GetCompletedQuestIDs())
@@ -481,13 +593,16 @@ events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 local redrawPending = false
 events:SetScript("OnEvent", function(_, event)
     if event == "GROUP_ROSTER_UPDATE" then
-        UI.Refresh()
-    elseif not redrawPending then
+        UI.Refresh() -- the party buttons on the Compare tab
+    end
+    -- People joining or leaving also change My list's group line.
+    if not redrawPending then
         -- The game updates its quest lists and your level a moment after these events.
         redrawPending = true
         C_Timer.After(1, function()
             redrawPending = false
-            ns.Try(UI.RenderList)
+            ns.Try(UI.RenderList) -- draws whichever list tab is open
+            ns.Try(UI.RefreshTabs) -- "My list (9)" counts down as you turn quests in
         end)
     end
 end)

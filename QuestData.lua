@@ -65,6 +65,21 @@ function QuestData.Get(id)
     return info or nil
 end
 
+-- Returns the IDs of every quest whose name contains `text` (any case).
+function QuestData.Search(text)
+    local ids = {}
+    text = (text or ""):lower()
+    if text == "" or not (ns.Data and ns.Data.quests) then
+        return ids
+    end
+    for id, quest in pairs(ns.Data.quests) do
+        if quest.name and quest.name:lower():find(text, 1, true) then
+            ids[#ids + 1] = id
+        end
+    end
+    return ids
+end
+
 ---------------------------------------------------------------------------
 -- NPCs, objects, items, zones and factions
 ---------------------------------------------------------------------------

@@ -21,8 +21,10 @@ Data\GameData.lua
 QuestData.lua
 Export.lua
 Compare.lua
+MyList.lua
 Comm.lua
 Skin.lua
 UI.lua
 ListPage.lua
+MyListPage.lua
 InfoPanel.lua

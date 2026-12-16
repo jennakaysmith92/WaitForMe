@@ -13,6 +13,7 @@ local STATUS_HEIGHT = 18                  -- the icons-and-names line under a qu
 local NOTES_COLOR = { 0.95, 0.95, 0.95 }
 local EXTRA_COLOR = "|cffb0b0b0"          -- extra info: "leads to ...", "needs ..."
 local BUTTON_WIDTH = 52                   -- the small buttons on list rows
+local ADD_SIZE = 16                       -- the "+" (add to My list) left of a quest
 local FILTERS_WIDTH = 240
 local MAX_HIDDEN_ZONES_SHOWN = 12         -- in the Filters panel
 
@@ -185,8 +186,11 @@ local STATUS = {
                   short = "not taken yet, can pick it up" },
     blocked   = { texture = "Interface\\GossipFrame\\AvailableQuestIcon", label = "Can't pick it up yet",
                   short = "not taken yet, can't pick it up yet", grey = true },
+    -- My list only: a party member we know nothing about yet.
+    unknown   = { texture = "Interface\\Icons\\INV_Misc_QuestionMark", label = "Unknown",
+                  short = "compare with them to see", trim = true, grey = true },
 }
-local STATUS_ORDER = { "done", "ready", "log", "available", "blocked" }
+local STATUS_ORDER = { "done", "ready", "log", "available", "blocked", "unknown" }
 
 -- Shows a state's icon on a texture.
 local function SetStatusIcon(texture, state)
@@ -327,8 +331,25 @@ local function GetRow(i)
     local row = page.rows[i]
     if not row then
         row = CreateFrame("Frame", nil, page.content)
+        -- The "+" on the left: adds the quest to My list (a tick once it's on it).
+        row.add = UI.MakeButton(row, ADD_SIZE, "+", function(self)
+            if self.action then
+                self.action()
+            end
+        end)
+        row.add:SetHeight(ADD_SIZE)
+        row.add:SetPoint("TOPLEFT", 0, 0)
+        row.add:HookScript("OnEnter", function(self)
+            if self.tip then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:AddLine(self.tip, 1, 1, 1, true)
+                GameTooltip:Show()
+            end
+        end)
+        row.add:HookScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
         row.text = row:CreateFontString(nil, "OVERLAY")
-        row.text:SetPoint("TOPLEFT")
         row.text:SetJustifyH("LEFT")
         row.text:SetWordWrap(true) -- long names wrap onto a second line
 
@@ -406,12 +427,30 @@ local function GetRow(i)
             else
                 button:SetPoint("RIGHT", row.buttons[b - 1], "LEFT", -2, 0)
             end
+            button:HookScript("OnEnter", function(self)
+                if self.tip then
+                    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                    GameTooltip:AddLine(self.tip, 1, 1, 1, true)
+                    GameTooltip:Show()
+                end
+            end)
+            button:HookScript("OnLeave", function()
+                GameTooltip:Hide()
+            end)
             row.buttons[b] = button
         end
         -- Clickable lines: chains open and close; some lines run a function instead.
         -- Waits a moment first, so clicking a link in the notes doesn't also
-        -- open or close the chain.
-        row:SetScript("OnMouseUp", function(self)
+        -- open or close the chain. Right-clicking a quest opens its menu.
+        row:SetScript("OnMouseUp", function(self, mouseButton)
+            if mouseButton == "RightButton" then
+                if self.menu then
+                    ns.Try(function()
+                        UI.ShowMenu(self.menu())
+                    end)
+                end
+                return
+            end
             if not self.chainKey then
                 return
             end
@@ -476,6 +515,14 @@ local function QuestText(entry, insideChain)
     return text
 end
 
+-- A quest's name for messages and menus: "Unending Torment (step 2)".
+local function QuestLabel(entry)
+    if entry.step and entry.step ~= "any order" then
+        return ("%s (%s)"):format(entry.quest.name, entry.step)
+    end
+    return entry.quest.name
+end
+
 -- Turns a chain into its line: "[+] [20-24] Unending Torment (4 steps)".
 -- A closed chain also says which step is next: "(4 steps, next: step 2)".
 local function ChainText(chain, isOpen)
@@ -497,6 +544,7 @@ end
 -- The game's green ready-check tick and red cross, drawn inside text.
 local CHECK_MARK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14:14|t"
 local CROSS_MARK = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:14:14|t"
+local CHECK_MARK_SMALL = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t" -- fits the "+" button
 
 -- The list being drawn right now (names and class colors come from it).
 local current
@@ -566,11 +614,11 @@ local function SetStatusLine(row, entry)
     end
 end
 
--- What the Go button points the TomTom arrow at, from where you stand on a quest.
-local function ArrowStage(entry)
-    if entry.mine.state == "ready" then
+-- What the Go button points the TomTom arrow at, from your state on a quest.
+local function ArrowStage(state)
+    if state == "ready" then
         return "turnin"
-    elseif entry.mine.state == "log" then
+    elseif state == "log" then
         return "doing"
     end
     return "pickup"
@@ -582,32 +630,213 @@ local ARROW_MESSAGES = {
     turnin = "TomTom arrow set: turn in %s to %s.",
 }
 
+-- Points the TomTom arrow where you need to go next for a quest: the quest
+-- giver, your next objective, or the turn-in, from your state on it.
+function UI.GoToQuest(quest, state)
+    local stage = ArrowStage(state)
+    local ok, place = ns.QuestData.SetArrow(quest.id, stage)
+    if not ok then
+        ns.Print("Couldn't find where to go for %s. It may start from an item or have no known location.",
+            quest.name)
+    elseif stage == "doing" and not place then
+        ns.Print(ARROW_MESSAGES.doing, quest.name)
+    else
+        ns.Print(ARROW_MESSAGES[stage] or ARROW_MESSAGES.turnin, quest.name, place or "the quest giver")
+    end
+end
+
+-- Opens a quest's Info window, with where you (and your partner) stand at the top.
+local function ShowInfo(entry)
+    ns.QuestData.ShowInfo(entry.quest.id, StatusDetails(entry))
+end
+
 -- The buttons on a quest row: Go (a TomTom arrow, only if TomTom is installed)
 -- and Info (the quest's details, in our own window).
 function QuestButtons(entry)
-    local quest = entry.quest
     local buttons = {
         { label = "Info", action = function()
-            if not ns.QuestData.ShowInfo(quest.id, StatusDetails(entry)) then
-                ns.Print("The quest info window is coming in the next update.")
-            end
+            ShowInfo(entry)
         end },
     }
     if ns.QuestData.CanSetArrow() then
         table.insert(buttons, 1, { label = "Go", style = "accent", action = function()
-            local stage = ArrowStage(entry)
-            local ok, place = ns.QuestData.SetArrow(quest.id, stage)
-            if not ok then
-                ns.Print("Couldn't find where to go for %s. It may start from an item or have no known location.",
-                    quest.name)
-            elseif stage == "doing" and not place then
-                ns.Print(ARROW_MESSAGES.doing, quest.name)
-            else
-                ns.Print(ARROW_MESSAGES[stage] or ARROW_MESSAGES.turnin, quest.name, place or "the quest giver")
-            end
+            UI.GoToQuest(entry.quest, entry.mine.state)
         end })
     end
     return buttons
+end
+
+-- The pieces My list draws with too (see MyListPage.lua).
+UI.ListHelpers = {
+    STATUS = STATUS,
+    SetStatusIcon = SetStatusIcon,
+    StatusMarkup = StatusMarkup,
+    StatusSentence = StatusSentence,
+    ShowStatusTip = ShowStatusTip,
+    BuildLegend = BuildLegend,
+    LevelTag = LevelTag,
+    NotesText = NotesText,
+    ClassColoredName = ClassColoredName,
+    Extra = Extra,
+}
+
+---------------------------------------------------------------------------
+-- My list: the "+" beside quests, right-click menus, "Add all I'm missing"
+---------------------------------------------------------------------------
+
+-- The partner this list came from, to note on My list who a quest came from.
+local function From()
+    return { name = current.partner, classFile = current.theirClassFile }
+end
+
+-- True if every one of these quests is on My list.
+local function AllOnMyList(ids)
+    for _, id in ipairs(ids) do
+        if not ns.MyList.Has(id) then
+            return false
+        end
+    end
+    return #ids > 0
+end
+
+-- Redraws after My list changed: this list's ticks and the tab's count.
+local function MyListChanged()
+    UI.RenderList()
+    UI.RefreshTabs()
+end
+
+-- Adds quests to My list (with the earlier quests they need) and says so.
+local function AddToMyList(ids, label)
+    if #ids == 1 then
+        ns.MyList.Add(ids[1], From())
+    else
+        local picked, earlier = ns.MyList.AddMany(ids, From())
+        if picked + earlier == 0 then
+            ns.Print("%s is already on My list.", label)
+        elseif earlier > 0 then
+            ns.Print("Added %s to My list (%d quests), with %d earlier %s you need first.", label, picked,
+                earlier, earlier == 1 and "quest" or "quests")
+        else
+            ns.Print("Added %s to My list (%d quests).", label, picked)
+        end
+    end
+    MyListChanged()
+end
+
+local function RemoveFromMyList(ids, label)
+    for _, id in ipairs(ids) do
+        ns.MyList.Remove(id)
+    end
+    ns.Print("Took %s off My list.", label)
+    MyListChanged()
+end
+
+-- Hides quests from the compare lists (they come back from "Hidden quests").
+local function HideQuests(ids, label)
+    for _, id in ipairs(ids) do
+        ns.Compare.SetHidden(id, true)
+    end
+    ns.Print("Hid %s. Find it under Hidden quests at the bottom of the list.", label)
+    UI.RenderList()
+end
+
+-- Sets up the "+" for a quest row, or for a chain (all its steps).
+local function SetAddButton(button, ids, label)
+    local onList = AllOnMyList(ids)
+    if onList then
+        button:SetText(CHECK_MARK_SMALL)
+        button.tip = label .. " is on My list. Click to take it off."
+        button.action = function()
+            RemoveFromMyList(ids, label)
+        end
+    else
+        button:SetText("+")
+        button.tip = "Add " .. label .. " to My list. Earlier quests you need first come along with it."
+        button.action = function()
+            AddToMyList(ids, label)
+        end
+    end
+end
+
+-- The right-click menu for a quest row, or a chain (entry is nil for a chain).
+local function RowMenu(ids, label, entry)
+    return function()
+        local items = {}
+        if AllOnMyList(ids) then
+            table.insert(items, { label = "Remove from My list", action = function()
+                RemoveFromMyList(ids, label)
+            end })
+        else
+            table.insert(items, { label = "Add to My list", action = function()
+                AddToMyList(ids, label)
+            end })
+        end
+        table.insert(items, { label = "Hide", action = function()
+            HideQuests(ids, label)
+        end })
+        if entry then
+            table.insert(items, { label = "Info", action = function()
+                ShowInfo(entry)
+            end })
+        end
+        return label, items
+    end
+end
+
+-- The quests in these groups that your partner has done or has, and you
+-- haven't taken yet: what "Add all I'm missing" adds.
+local function MissingQuests(groups)
+    local ids = {}
+    local function Check(entry)
+        local theirs, mine = entry.theirs.state, entry.mine.state
+        if (theirs == "done" or theirs == "ready" or theirs == "log")
+                and (mine == "available" or mine == "blocked") then
+            table.insert(ids, entry.quest.id)
+        end
+    end
+    for _, group in ipairs(groups) do
+        for _, item in ipairs(group.items) do
+            if item.isChain then
+                for _, step in ipairs(item.steps) do
+                    Check(step)
+                end
+            else
+                Check(item)
+            end
+        end
+    end
+    return ids
+end
+
+-- The "Add all" button for a list of missing quests: for the whole list
+-- (zone nil) or one zone. The count is how many aren't on My list yet; once
+-- they all are, the button says so and can't be clicked. nil if nothing's missing.
+local function AddAllButton(ids, zone)
+    if #ids == 0 then
+        return nil
+    end
+    local left = 0
+    for _, id in ipairs(ids) do
+        if not ns.MyList.Has(id) then
+            left = left + 1
+        end
+    end
+    if left == 0 then
+        return { label = "All on My list", width = "auto", disabled = true }
+    end
+    local label = zone and ("Add all missing in %s (%d)"):format(zone, left)
+        or ("Add all I'm missing (%d)"):format(left)
+    return {
+        label = label,
+        width = "auto",
+        style = zone and nil or "accent",
+        tip = ("Adds the %d %s that %s has done or has, and you haven't taken, to My list. "
+            .. "Earlier quests you need first come along. Uses your levels, filters and search.")
+            :format(left, zone and ("quests in " .. zone) or "quests below", current.partner),
+        action = function()
+            AddToMyList(ids, zone and ("missing quests in " .. zone) or ("quests from " .. current.partner))
+        end,
+    }
 end
 
 -- True if any of the texts contains the search query (an empty search matches everything).
@@ -654,7 +883,11 @@ local function SearchGroups(groups, query)
 end
 
 -- Draws the open partner tab. resetScroll jumps back to the top of the list.
+-- (When My list is the open tab, draws that instead.)
 function UI.RenderList(resetScroll)
+    if UI.selected == UI.MYLIST then
+        return UI.RenderMyList(resetScroll)
+    end
     local window = UI.GetWindow()
     if not (window and window:IsShown() and UI.selected and page) then
         return
@@ -679,8 +912,15 @@ function UI.RenderList(resetScroll)
     end
     current = result
 
-    page.header:SetFormattedText("Compared with %s on %s. Compare again to update their side.",
-        partner, date("%b %d at %H:%M", result.time))
+    -- Live updates keep their side current while you're grouped (see Comm.lua).
+    local saved = ns.Compare.GetSaved(partner)
+    if saved and saved.updated then
+        page.header:SetFormattedText("Compared with %s on %s. Kept up to date while you're grouped (last update %s).",
+            partner, date("%b %d", result.time), date("%H:%M", saved.updated))
+    else
+        page.header:SetFormattedText("Compared with %s on %s. Their side updates live while you're grouped.",
+            partner, date("%b %d at %H:%M", result.time))
+    end
     -- Don't overwrite a box while someone is typing in it.
     local minLevel, maxLevel = ns.Compare.GetLevelRange()
     if not page.minBox:HasFocus() then
@@ -717,10 +957,13 @@ function UI.RenderList(resetScroll)
     local n, y = 0, 0
     page.chainKeys = {} -- every chain in the list, for Expand all / Collapse all
     -- Adds one row at the current height and moves down past it.
-    -- buttons, if given, is a list of up to two { label = "Share", action = function },
-    -- right to left. status, if given, is a quest entry: its row gets the
-    -- icons-and-names line under the text.
-    local function AddRow(text, font, indent, notes, buttons, chainKey, status)
+    -- buttons, if given, is a list of up to two
+    -- { label = "Share", action = function, width, style, tip }, right to left.
+    -- status, if given, is a quest entry: its row gets the icons-and-names line
+    -- under the text.
+    -- myList, if given, is { ids, label, entry } for a quest or chain: its row gets
+    -- the "+" (add to My list) on the left and a right-click menu.
+    local function AddRow(text, font, indent, notes, buttons, chainKey, status, myList)
         n = n + 1
         local row = GetRow(n)
         row.chainKey = chainKey
@@ -728,11 +971,43 @@ function UI.RenderList(resetScroll)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", indent, -y)
         row:SetSize(listWidth - indent, LINE_HEIGHT)
-        local buttonSpace = buttons and (#buttons * (BUTTON_WIDTH + 2) + 6) or 0
+        -- The buttons on the right. width "auto" fits the label.
+        local buttonSpace = 0
+        for b, button in ipairs(row.buttons) do
+            local spec = buttons and buttons[b]
+            if spec then
+                button:SetText(spec.label)
+                local width = spec.width or BUTTON_WIDTH
+                if width == "auto" then
+                    width = math.ceil(button:GetFontString():GetStringWidth()) + 20
+                end
+                button:SetWidth(width)
+                button:SetStyle(spec.style)
+                button:SetEnabled(not spec.disabled)
+                button.action = spec.action
+                button.tip = spec.tip
+                buttonSpace = buttonSpace + width + 2
+            end
+            button:SetShown(spec ~= nil)
+        end
+        if buttonSpace > 0 then
+            buttonSpace = buttonSpace + 4
+        end
+        -- The "+" on the left pushes the text over.
+        local addSpace = 0
+        row.add:SetShown(myList ~= nil)
+        row.menu = nil
+        if myList then
+            addSpace = ADD_SIZE + 6
+            SetAddButton(row.add, myList.ids, myList.label)
+            row.menu = RowMenu(myList.ids, myList.label, myList.entry)
+        end
+        row.text:ClearAllPoints()
+        row.text:SetPoint("TOPLEFT", addSpace, 0)
         row.text:SetFontObject(font)
         -- Big section headings in the accent color, everything else in plain text color.
         ns.Skin.Color(row.text, font == "GameFontNormalHuge" and "accent" or "text")
-        row.text:SetWidth(listWidth - indent - buttonSpace)
+        row.text:SetWidth(listWidth - indent - buttonSpace - addSpace)
         row.text:SetText(text)
         row.status:SetShown(status ~= nil)
         if status then
@@ -745,18 +1020,9 @@ function UI.RenderList(resetScroll)
         else
             row.notes:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 12, -2)
         end
-        row.notes:SetWidth(listWidth - indent - 12 - buttonSpace)
+        row.notes:SetWidth(listWidth - indent - 12 - buttonSpace - addSpace)
         row.notes:SetText(notes or "")
         row.notes:SetShown(notes ~= nil)
-        for b, button in ipairs(row.buttons) do
-            local spec = buttons and buttons[b]
-            if spec then
-                button:SetText(spec.label)
-                button:SetStyle(spec.style)
-                button.action = spec.action
-            end
-            button:SetShown(spec ~= nil)
-        end
         row:Show()
         -- Move down past this row, however many lines its text wrapped onto.
         local height = math.max(LINE_HEIGHT, math.ceil(row.text:GetStringHeight()) + 4)
@@ -768,6 +1034,15 @@ function UI.RenderList(resetScroll)
         end
         row:SetHeight(height)
         y = y + height
+    end
+
+    -- At the very top: add everything you're missing to My list in one go.
+    local allMissing = MissingQuests(groups)
+    if #allMissing > 0 then
+        AddRow(("%d %s %s has done or has that you haven't taken."):format(#allMissing,
+                #allMissing == 1 and "quest" or "quests", partner),
+            "GameFontHighlight", 0, nil, { AddAllButton(allMissing) })
+        y = y + 10
     end
 
     -- Section 1: quests in your log you can share with them now, with Share buttons.
@@ -829,12 +1104,13 @@ function UI.RenderList(resetScroll)
         end
         AddRow(("%s (%d)"):format(label, group.count), "GameFontNormalLarge", 0, nil, { {
             label = "Hide",
+            tip = "Hide this whole zone. Bring it back from Filters.",
             action = function()
                 ns.Compare.GetSettings().hiddenGroups[group.name] = true
                 UI.RenderList()
                 UI.RefreshFilters()
             end,
-        } })
+        }, AddAllButton(MissingQuests({ group }), group.name) })
         local closedChains = ns.Compare.GetSettings().closedChains
         for _, item in ipairs(group.items) do
             if item.isChain then
@@ -842,19 +1118,56 @@ function UI.RenderList(resetScroll)
                 local isOpen = not closedChains[item.key]
                 -- A closed chain shows its first step left, so you see where you are.
                 local first = item.steps[1]
+                local stepIDs = {}
+                for _, step in ipairs(item.steps) do
+                    table.insert(stepIDs, step.quest.id)
+                end
+                local chainList = { ids = stepIDs, label = item.name }
                 if isOpen then
-                    AddRow(ChainText(item, isOpen), "GameFontHighlight", 12, nil, nil, item.key)
+                    AddRow(ChainText(item, isOpen), "GameFontHighlight", 12, nil, nil, item.key, nil,
+                        chainList)
                     for _, step in ipairs(item.steps) do
                         AddRow(QuestText(step, true), "GameFontHighlight", 32, NotesText(step),
-                            QuestButtons(step), nil, step)
+                            QuestButtons(step), nil, step,
+                            { ids = { step.quest.id }, label = QuestLabel(step), entry = step })
                     end
                 else
                     AddRow(ChainText(item, isOpen), "GameFontHighlight", 12, NotesText(first), nil,
-                        item.key, first)
+                        item.key, first, chainList)
                 end
             else
                 AddRow(QuestText(item), "GameFontHighlight", 12, NotesText(item), QuestButtons(item),
-                    nil, item)
+                    nil, item, { ids = { item.quest.id }, label = QuestLabel(item), entry = item })
+            end
+        end
+    end
+
+    -- Quests you hid, at the bottom. Starts closed; open it to bring one back.
+    local hidden = {}
+    for _, quest in ipairs(result.hidden) do
+        if Matches(query, quest.name, quest.group) then
+            table.insert(hidden, quest)
+        end
+    end
+    if #hidden > 0 then
+        y = y + 14
+        local settings = ns.Compare.GetSettings()
+        local isOpen = settings.hiddenOpen
+        AddRow(("%s[%s]|r Hidden quests (%d)"):format(ns.Skin.AccentCode(), isOpen and "-" or "+", #hidden),
+            "GameFontHighlight", 12, nil, nil, function()
+                settings.hiddenOpen = not settings.hiddenOpen or nil
+                UI.RenderList()
+            end)
+        if isOpen then
+            for _, quest in ipairs(hidden) do
+                AddRow(LevelTag(quest.level, quest.requiredLevel) .. " " .. quest.name, "GameFontHighlight", 32,
+                    Extra(quest.group), { {
+                        label = "Unhide",
+                        action = function()
+                            ns.Compare.SetHidden(quest.id, false)
+                            UI.RenderList()
+                        end,
+                    } })
             end
         end
     end

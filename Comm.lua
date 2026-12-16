@@ -349,6 +349,164 @@ function Comm.Cancel()
 end
 
 ---------------------------------------------------------------------------
+-- Live updates, after you've compared
+--
+-- Once you've compared with someone, your two addons keep each other's lists
+-- current while you're in a group together: whenever you pick up, finish or
+-- turn in a quest, yours sends theirs a small hidden "UPD" with your quest log
+-- and the quests you just turned in. When you group up again (or log in while
+-- grouped), it also sends what you turned in since you compared, so nothing
+-- done while you were apart is missed.
+--
+-- Only people you've compared with get these (they agreed to the compare), and
+-- only while they're in your group.
+---------------------------------------------------------------------------
+
+local LIVE_DELAY = 2 -- seconds to wait after a quest change, so a burst sends once
+
+-- When this character turned in each quest: turnIns[character][questID] = time.
+-- Lets a catch-up send only what's new since a compare.
+local function TurnIns()
+    WaitForMeDB.turnIns = WaitForMeDB.turnIns or {}
+    local me = UnitName("player")
+    WaitForMeDB.turnIns[me] = WaitForMeDB.turnIns[me] or {}
+    return WaitForMeDB.turnIns[me]
+end
+
+-- The people you've compared with who are in your group right now.
+local function GroupPartners()
+    local list = {}
+    for name in pairs(WaitForMeDB.compares[UnitName("player")] or {}) do
+        if FindGroupMember(name) then
+            table.insert(list, name)
+        end
+    end
+    return list
+end
+
+-- Sends one update: your whole quest log (it's small) and the given
+-- turned-in quests.
+local function SendUpdate(target, doneIDs)
+    local accepted, ready = ns.GetAcceptedQuestIDs()
+    Send(target, "UPD", EncodeIDs(doneIDs) .. "\t" .. EncodeLog(accepted, ready), "NORMAL")
+end
+
+local pendingDone = {}   -- turned in since the last update went out
+local lastLogSent        -- the log text in the last update, to skip repeats
+local updateTimer
+
+-- Sends an update to everyone you've compared with in your group, if anything
+-- changed since the last one.
+local function SendLiveUpdates()
+    updateTimer = nil
+    local accepted, ready = ns.GetAcceptedQuestIDs()
+    local logText = EncodeLog(accepted, ready)
+    if logText == lastLogSent and #pendingDone == 0 then
+        return
+    end
+    local partners = GroupPartners()
+    if #partners == 0 then
+        return -- keep pendingDone; a catch-up covers it when you regroup
+    end
+    for _, partner in ipairs(partners) do
+        SendUpdate(partner, pendingDone)
+    end
+    lastLogSent = logText
+    pendingDone = {}
+end
+
+local function ScheduleLiveUpdate()
+    if not updateTimer then
+        updateTimer = C_Timer.NewTimer(LIVE_DELAY, function()
+            ns.Try(SendLiveUpdates)
+        end)
+    end
+end
+
+-- Catches one partner up: everything you turned in since you compared.
+local function SendCatchUp(partner)
+    local saved = ns.Compare.GetSaved(partner)
+    if not saved then
+        return
+    end
+    local since = saved.time or 0
+    local doneIDs = {}
+    for id, when in pairs(TurnIns()) do
+        if when >= since then
+            table.insert(doneIDs, id)
+        end
+    end
+    table.sort(doneIDs)
+    SendUpdate(partner, doneIDs)
+end
+
+-- Who was in the group last time we looked, to spot people joining.
+local inGroup = {}
+
+local function CatchUpNewcomers()
+    local now = {}
+    for _, partner in ipairs(GroupPartners()) do
+        now[partner] = true
+        if not inGroup[partner] then
+            SendCatchUp(partner)
+        end
+    end
+    inGroup = now
+end
+
+-- Applies an update from a partner to your saved compare with them.
+local function ReceiveUpdate(sender, doneText, logText)
+    local saved = ns.Compare.GetSaved(sender)
+    if not (saved and FindGroupMember(sender)) then
+        return -- only from people you've compared with, while they're grouped with you
+    end
+    local theirs = saved.theirs
+    local known = {}
+    for _, id in ipairs(theirs.completed) do
+        known[id] = true
+    end
+    for _, id in ipairs(DecodeIDs(doneText)) do
+        if not known[id] then
+            known[id] = true
+            table.insert(theirs.completed, id)
+        end
+    end
+    theirs.accepted, theirs.ready = DecodeLog(logText)
+    local _, unit = FindGroupMember(sender)
+    saved.level = (unit and UnitLevel(unit)) or saved.level
+    saved.updated = time()
+    if ns.UI then
+        ns.Try(ns.UI.RenderList)
+        ns.Try(ns.UI.RefreshTabs)
+    end
+end
+
+local liveEvents = CreateFrame("Frame")
+liveEvents:RegisterEvent("QUEST_TURNED_IN")
+liveEvents:RegisterEvent("QUEST_ACCEPTED")
+liveEvents:RegisterEvent("QUEST_REMOVED")
+liveEvents:RegisterEvent("QUEST_LOG_UPDATE") -- objectives finished: "ready to turn in"
+liveEvents:RegisterEvent("GROUP_ROSTER_UPDATE")
+liveEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
+liveEvents:SetScript("OnEvent", function(_, event, questID)
+    if not ns.ready then
+        return
+    end
+    if event == "QUEST_TURNED_IN" then
+        TurnIns()[questID] = time()
+        table.insert(pendingDone, questID)
+        ScheduleLiveUpdate()
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+        -- A moment later, so the group's names are known.
+        C_Timer.After(3, function()
+            ns.Try(CatchUpNewcomers)
+        end)
+    else
+        ScheduleLiveUpdate()
+    end
+end)
+
+---------------------------------------------------------------------------
 -- Receiving messages
 ---------------------------------------------------------------------------
 
@@ -384,6 +542,11 @@ function Comm:OnCommReceived(prefix, message, distribution, sender)
             EndSession()
             Send(sender, "DEC", nil, "ALERT")
         end
+        return
+    end
+
+    if kind == "UPD" then
+        ReceiveUpdate(sender, part1, part2)
         return
     end
 
