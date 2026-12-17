@@ -1,6 +1,7 @@
 -- Wait For Me: the My list tab. The quests you chose to catch up on, in your
--- own order (drag them around), with a priority, where you stand on each, and
--- where everyone in your group stands right now.
+-- own order (drag them around), with a priority flag, where you stand on each,
+-- and where everyone in your group stands right now. Your own to-dos sit in
+-- the same list (made in ToDoEditor.lua), with steps you tick by clicking.
 -- Typing in the search box finds any quest in the game to add, even ones no
 -- partner has. The list itself is kept in MyList.lua; this file draws it.
 
@@ -13,7 +14,7 @@ local STATUS_HEIGHT = 18
 local NOTES_HEIGHT = 16
 local BUTTON_WIDTH = 52   -- Go, Info and Add
 local SMALL_WIDTH = 22    -- remove
-local TEXT_LEFT = 32      -- room for the drag grip and your icon, left of the name
+local FLAG_LEFT = 14      -- the flag column, right of the drag grip
 local DONE_COLOR = "|cff808080"
 local CONFIRM_TIME = 3    -- seconds "Clear all" waits for the second click
 local MAX_PARTY = 4
@@ -24,6 +25,16 @@ local SCROLL_STEP = 6
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t" -- finished objectives
+local BOX_TICKED = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14:14|t" -- a to-do step you ticked
+local BOX_EMPTY = "|TInterface\\Buttons\\UI-CheckBox-Up:16:16:0:0:32:32:3:29:3:29|t" -- one you haven't
+
+-- Where your icon and the name start: further right when the flag column shows.
+local function BadgeLeft()
+    return ns.MyList.FlagsShown() and 28 or 14
+end
+local function TextLeft()
+    return BadgeLeft() + 18
+end
 
 local page
 local drag -- the quest being dragged: { id, row, beforeID, afterID }
@@ -78,15 +89,45 @@ local function MakeGrip(parent)
     return grip
 end
 
--- "High" in its color, for the front of a quest's line ("" for normal).
-local function PriorityTag(item)
-    local key = ns.MyList.GetPriority(item)
-    for _, priority in ipairs(ns.MyList.PRIORITIES) do
-        if priority.key == key and priority.color then
-            return priority.color .. priority.label .. "|r  "
-        end
+-- A little flag, drawn flat: a pole and a cloth. flag:SetPriority("high")
+-- colors it; faint draws "normal" dimly, so the list isn't full of flags.
+local function MakeFlag(parent, isButton)
+    local flag = CreateFrame(isButton and "Button" or "Frame", nil, parent)
+    flag:SetSize(12, 14)
+    flag.pole = flag:CreateTexture(nil, "ARTWORK")
+    flag.pole:SetTexture(FLAT)
+    flag.pole:SetSize(2, 13)
+    flag.pole:SetPoint("TOPLEFT", 1, -1)
+    flag.cloth = flag:CreateTexture(nil, "ARTWORK")
+    flag.cloth:SetTexture(FLAT)
+    flag.cloth:SetSize(8, 6)
+    flag.cloth:SetPoint("TOPLEFT", flag.pole, "TOPRIGHT", 0, 0)
+    function flag:SetPriority(key, faint)
+        local r, g, b = unpack(ns.MyList.PriorityInfo(key).rgb)
+        local alpha = (faint and key == "normal") and 0.22 or 1
+        self.pole:SetVertexColor(r, g, b, alpha * 0.9)
+        self.cloth:SetVertexColor(r, g, b, alpha)
     end
-    return ""
+    return flag
+end
+
+-- The right-click menu items for picking a priority, with a tick on the
+-- current one.
+local function PriorityItems(item)
+    local items = {}
+    local current = ns.MyList.GetPriority(item)
+    for _, priority in ipairs(ns.MyList.PRIORITIES) do
+        local label = "Priority: " .. (priority.color or "") .. priority.label
+            .. (priority.color and "|r" or "")
+        if priority.key == current then
+            label = label .. " " .. TICK
+        end
+        table.insert(items, { label = label, action = function()
+            ns.MyList.SetPriority(item.id, priority.key)
+            UI.RenderMyList()
+        end })
+    end
+    return items
 end
 
 ---------------------------------------------------------------------------
@@ -102,9 +143,9 @@ function UI.BuildMyListPage(f)
     page.header:SetPoint("TOPLEFT", 18, -62)
     page.header:SetPoint("TOPRIGHT", -18, -62)
     page.header:SetJustifyH("LEFT")
-    page.header:SetText("The quests you're catching up on. They tick off by themselves when you turn them in.")
+    page.header:SetText("Your quests and to-dos. Quests tick off by themselves when you turn them in.")
 
-    -- "3 of 12 done"  [?]                           [Clear done] [Clear all]
+    -- "3 of 12 done"  [?]          [New to-do] [Hide flags] [Clear done] [Clear all]
     page.title = page:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     page.title:SetPoint("TOPLEFT", 18, -89)
     ns.Skin.Color(page.title, "muted")
@@ -121,7 +162,7 @@ function UI.BuildMyListPage(f)
     end)
 
     -- Clear all asks for a second click, so one slip doesn't empty your list.
-    page.clearAll = UI.MakeButton(page, 90, "Clear all", function(self)
+    page.clearAll = UI.MakeButton(page, 70, "Clear all", function(self)
         if self.armedAt and GetTime() - self.armedAt < CONFIRM_TIME then
             self.armedAt = nil
             self:SetText("Clear all")
@@ -142,19 +183,35 @@ function UI.BuildMyListPage(f)
         end)
     end)
     page.clearAll:SetPoint("TOPRIGHT", -18, -84)
-    page.clearAll.tip = "Takes every quest off My list. Click twice to be sure."
+    page.clearAll.tip = "Takes everything off My list, your own to-dos too. Click twice to be sure."
     AddTip(page.clearAll)
 
-    page.clearDone = UI.MakeButton(page, 90, "Clear done", function()
+    page.clearDone = UI.MakeButton(page, 78, "Clear done", function()
         local removed = ns.MyList.ClearDone()
-        ns.Print(removed > 0 and ("Took %d done quests off My list."):format(removed)
-            or "No done quests to clear.")
+        ns.Print(removed > 0 and ("Took %d done %s off My list."):format(removed,
+            removed == 1 and "thing" or "things") or "Nothing done to clear.")
         UI.RenderMyList()
         UI.RefreshTabs()
     end)
     page.clearDone:SetPoint("RIGHT", page.clearAll, "LEFT", -4, 0)
-    page.clearDone.tip = "Takes the quests you've turned in off My list."
+    page.clearDone.tip = "Takes the quests you've turned in and the to-dos you've finished off My list."
     AddTip(page.clearDone)
+
+    -- Shows or hides the flag column. The priorities stay; only the flags hide.
+    page.flagsButton = UI.MakeButton(page, 78, "Hide flags", function()
+        ns.MyList.SetFlagsShown(not ns.MyList.FlagsShown())
+        UI.RenderMyList()
+    end)
+    page.flagsButton:SetPoint("RIGHT", page.clearDone, "LEFT", -4, 0)
+    AddTip(page.flagsButton)
+
+    page.newToDo = UI.MakeButton(page, 80, "New to-do", function()
+        UI.ShowToDoEditor()
+    end, "accent")
+    page.newToDo:SetPoint("RIGHT", page.flagsButton, "LEFT", -4, 0)
+    page.newToDo.tip = "Make your own to-do, like \"Leatherworking to 125\", with steps and a goal "
+        .. "the game can check for you."
+    AddTip(page.newToDo)
 
     -- Show [All (12)] [High (3)] [Normal (8)] [Low (1)]        [Find any quest]
     page.showLabel = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -174,6 +231,15 @@ function UI.BuildMyListPage(f)
         chip:SetHeight(20)
         chip.filter = filter.key
         chip.label = filter.label
+        -- High, Normal and Low each show their flag before the name.
+        if filter.key ~= "all" then
+            chip.flag = MakeFlag(chip)
+            chip.flag:SetPoint("LEFT", 6, 0)
+            chip.flag:SetPriority(filter.key)
+            local text = chip:GetFontString()
+            text:ClearAllPoints()
+            text:SetPoint("LEFT", chip.flag, "RIGHT", 3, 0)
+        end
         if i == 1 then
             chip:SetPoint("LEFT", page.showLabel, "RIGHT", 10, 0)
         else
@@ -311,11 +377,34 @@ end
 -- Rows
 ---------------------------------------------------------------------------
 
+-- Clicking a to-do's step (or its one tick box) ticks it, and says so in chat
+-- when that finishes the to-do.
+local function TickToDo(id, step)
+    local index = ns.MyList.Find(id)
+    local item = index and ns.MyList.Get()[index]
+    if not (item and item.todo) then
+        return
+    end
+    local wasDone = ns.MyList.IsDone(item)
+    if step then
+        ns.MyList.ToggleStep(id, step)
+    else
+        ns.MyList.ToggleChecked(id)
+    end
+    if not wasDone and ns.MyList.IsDone(item) then
+        local count, total = ns.MyList.Progress()
+        ns.Print("Done: %s (%d of %d on My list).", item.todo.title or "to-do", count, total)
+    end
+    UI.RenderMyList()
+    UI.RefreshTabs()
+end
+
 -- Returns row number i, making it if needed:
---   = [your icon] 3. High  [24] Gann's Reclamation           [Go][Info][x]
+--   = [flag] [your icon] 3. [24] Gann's Reclamation           [Go][Info][x]
 --       Party Members' Status: [icon] Divinley  [icon] Bob
 --       Can pick it up · The Barrens · from Divinley
 --       • objectives / Pick it up from ... / Needed first for ...
+-- A to-do uses the same row, with its goal and steps as the lines under it.
 local function GetRow(i)
     local row = page.rows[i]
     if row then
@@ -325,12 +414,34 @@ local function GetRow(i)
 
     row.grip = MakeGrip(row)
     row.grip:SetPoint("TOPLEFT", 0, -2)
+    -- The priority flag: click it to change the priority.
+    row.flag = MakeFlag(row, true)
+    row.flag:SetPoint("TOPLEFT", FLAG_LEFT, -1)
+    row.flag:SetScript("OnClick", function(self)
+        if self.item then
+            ns.Try(function()
+                UI.ShowMenu("Priority", PriorityItems(self.item))
+            end)
+        end
+    end)
+    row.flag:SetScript("OnEnter", function(self)
+        if self.item then
+            local info = ns.MyList.PriorityInfo(ns.MyList.GetPriority(self.item))
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine(info.label .. " priority", unpack(info.rgb))
+            GameTooltip:AddLine("Click to change it.", 0.7, 0.7, 0.7)
+            GameTooltip:Show()
+        end
+    end)
+    row.flag:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
     -- Your own status icon, left of the name.
     row.myBadge = MakeBadge(row)
     row.myBadge:SetHeight(LINE_HEIGHT)
-    row.myBadge:SetPoint("TOPLEFT", 14, 1)
+    row.myBadge:SetPoint("TOPLEFT", BadgeLeft(), 1)
     row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    row.text:SetPoint("TOPLEFT", TEXT_LEFT, 0)
+    row.text:SetPoint("TOPLEFT", TextLeft(), 0)
     row.text:SetJustifyH("LEFT")
     row.text:SetWordWrap(true)
 
@@ -370,6 +481,10 @@ local function GetRow(i)
             GameTooltip:AddLine("Click to open it in the Info window: where to pick it up and what to do.",
                 0.7, 0.7, 0.7, true)
             GameTooltip:Show()
+        elseif link:match("^wfmstep:") or link:match("^wfmcheck:") then
+            GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+            GameTooltip:AddLine("Click to tick it off, or to untick it.", 1, 1, 1)
+            GameTooltip:Show()
         end
     end)
     row:SetScript("OnHyperlinkLeave", function()
@@ -379,6 +494,17 @@ local function GetRow(i)
         local id = tonumber(link:match("^wfmquest:(%d+)"))
         if id then
             ns.Try(ns.QuestData.ShowInfo, id)
+            return
+        end
+        -- To-do steps: "wfmstep:todo3:2" is step 2; "wfmcheck:todo3" is its one tick box.
+        local todoID, step = link:match("^wfmstep:(%w+):(%d+)")
+        if todoID then
+            ns.Try(TickToDo, todoID, tonumber(step))
+            return
+        end
+        todoID = link:match("^wfmcheck:(%w+)")
+        if todoID then
+            ns.Try(TickToDo, todoID)
         end
     end)
     -- Right-click for the menu; drag to move.
@@ -597,6 +723,45 @@ local function Notes(item, quest, standing, done)
     return table.concat(lines, "\n")
 end
 
+-- The lines under a to-do: its goal, live from the game, then its steps,
+-- each with a box you click to tick.
+--   Goal: Leatherworking 87 / 125
+--   [x] Farm Thick Leather
+--   [ ] Craft 20 Heavy Armor Kits
+local function ToDoNotes(item, isDone)
+    local todo = item.todo
+    local lines = {}
+    if todo.goal then
+        local have, target, text = ns.MyList.GoalProgress(todo.goal)
+        if have >= target then
+            table.insert(lines, TICK .. " " .. H.Extra("Goal: " .. text))
+        else
+            table.insert(lines, "Goal: " .. text)
+        end
+    end
+    local steps = todo.steps or {}
+    for n, step in ipairs(steps) do
+        local box = step.done and BOX_TICKED or BOX_EMPTY
+        local text = step.done and H.Extra(step.text) or step.text
+        table.insert(lines, ("|Hwfmstep:%s:%d|h%s %s|h"):format(item.id, n, box, text))
+    end
+    -- Nothing the game can check and no steps: one box to tick when it's done.
+    if not todo.goal and #steps == 0 then
+        local text = todo.checked and H.Extra("Done. Click to untick.") or "Click the box when it's done."
+        table.insert(lines, ("|Hwfmcheck:%s|h%s %s|h"):format(item.id,
+            todo.checked and BOX_TICKED or BOX_EMPTY, text))
+    end
+    if #lines == 0 then
+        return ""
+    end
+    local notes = table.concat(lines, "\n")
+    if isDone then
+        -- All grey once it's done (the boxes stay clickable, to untick).
+        notes = DONE_COLOR .. notes:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. "|r"
+    end
+    return notes
+end
+
 -- The text at the top of the Info window: where you stand.
 local function InfoStatus(quest, standing)
     local _, classFile = UnitClass("player")
@@ -613,18 +778,11 @@ end
 local function RowMenu(item, name, quest, standing)
     local id = item.id
     return function()
-        local items = {}
         -- Priority: High / Normal / Low, with a tick on the current one.
-        local current = ns.MyList.GetPriority(item)
-        for _, priority in ipairs(ns.MyList.PRIORITIES) do
-            local label = "Priority: " .. (priority.color or "") .. priority.label
-                .. (priority.color and "|r" or "")
-            if priority.key == current then
-                label = label .. " " .. TICK
-            end
-            table.insert(items, { label = label, action = function()
-                ns.MyList.SetPriority(id, priority.key)
-                UI.RenderMyList()
+        local items = PriorityItems(item)
+        if item.todo then
+            table.insert(items, { label = "Edit to-do", action = function()
+                UI.ShowToDoEditor(id)
             end })
         end
         table.insert(items, { label = "Move to top", action = function()
@@ -790,7 +948,7 @@ function UI.RenderMyList(resetScroll)
     end
     for _, chip in ipairs(page.chips) do
         chip:SetText(("%s (%d)"):format(chip.label, counts[chip.filter] or 0))
-        chip:SetWidth(math.ceil(chip:GetFontString():GetStringWidth()) + 16)
+        chip:SetWidth(math.ceil(chip:GetFontString():GetStringWidth()) + (chip.flag and 31 or 16))
         chip:SetStyle(chip.filter == filter and "accent" or nil)
     end
 
@@ -827,11 +985,17 @@ function UI.RenderMyList(resetScroll)
     for _, row in ipairs(page.results) do
         row:Hide()
     end
-    page.footer:SetText("Drag a quest to move it. Right-click for its priority and more.")
+    page.footer:SetText("Drag to move things around. Click a flag, or right-click, for its priority.")
+    page.flagsButton:SetText(ns.MyList.FlagsShown() and "Hide flags" or "Show flags")
+    page.flagsButton.tip = ns.MyList.FlagsShown()
+        and "Hides the flag column. Your priorities stay, and the Show buttons still work."
+        or "Shows each quest's priority flag again."
 
     local members = GroupMembers()
     local canGo = ns.QuestData.CanSetArrow()
     local me = UnitName("player")
+    local showFlags = ns.MyList.FlagsShown()
+    local textLeft = TextLeft()
     local y, n = 0, 0
     page.visible = {} -- where each shown quest is, for dragging
 
@@ -840,11 +1004,19 @@ function UI.RenderMyList(resetScroll)
             n = n + 1
             local row = GetRow(n)
             local id = item.id
-            local quest = ns.QuestData.Get(id)
-            local name = (quest and quest.name) or ns.QuestData.GetName(id) or ("Quest " .. id)
-            local standing = quest and ns.Compare.MyStanding(quest, sets)
-                or { state = sets.done[id] and "done" or "available" }
-            local isDone = standing.state == "done"
+            local todo = item.todo
+            local quest = not todo and ns.QuestData.Get(id) or nil
+            local name, standing, isDone
+            if todo then
+                name = todo.title or "To-do"
+                isDone = ns.MyList.IsDone(item, sets.done)
+                standing = { state = isDone and "done" or "todo" }
+            else
+                name = (quest and quest.name) or ns.QuestData.GetName(id) or ("Quest " .. id)
+                standing = quest and ns.Compare.MyStanding(quest, sets)
+                    or { state = sets.done[id] and "done" or "available" }
+                isDone = standing.state == "done"
+            end
             row.itemID = id
 
             row:ClearAllPoints()
@@ -852,11 +1024,21 @@ function UI.RenderMyList(resetScroll)
             row:SetWidth(listWidth)
             row:SetAlpha(1)
 
-            -- Buttons: Go only for quests still to do (and with TomTom); Info
-            -- for quests we know.
+            -- The flag column (unless you hid it), then your icon and the name.
+            row.flag.item = item
+            row.flag:SetPriority(ns.MyList.GetPriority(item), true)
+            row.flag:SetAlpha(isDone and 0.5 or 1)
+            row.flag:SetShown(showFlags)
+            row.myBadge:SetPoint("TOPLEFT", BadgeLeft(), 1)
+            row.text:SetPoint("TOPLEFT", textLeft, 0)
+
+            -- Buttons. A quest: Go only while it's still to do (and with
+            -- TomTom), Info for quests we know. A to-do: Edit.
             local buttonSpace = SMALL_WIDTH + 2
             row.go:SetShown(canGo and quest ~= nil and not isDone)
-            row.info:SetShown(quest ~= nil)
+            row.info:SetShown(quest ~= nil or todo ~= nil)
+            row.info:SetText(todo and "Edit" or "Info")
+            row.info.tip = todo and "Change this to-do's name, goal or steps." or nil
             for _, button in ipairs({ row.info, row.go }) do
                 if button:IsShown() then
                     buttonSpace = buttonSpace + BUTTON_WIDTH + 2
@@ -868,39 +1050,56 @@ function UI.RenderMyList(resetScroll)
                 Removed()
             end
             row.info.action = function()
-                ns.QuestData.ShowInfo(id, InfoStatus(quest, standing))
+                if todo then
+                    UI.ShowToDoEditor(id)
+                else
+                    ns.QuestData.ShowInfo(id, InfoStatus(quest, standing))
+                end
             end
             row.go.action = function()
                 UI.GoToQuest(quest, standing.state)
             end
             row.menu = RowMenu(item, name, quest, standing)
 
-            -- [your icon] "3. High  [24] Gann's Reclamation", grey once it's done.
+            -- [your icon] "3. [24] Gann's Reclamation", grey once it's done.
             -- The number is its place in the whole list, even when filtered.
             H.SetStatusIcon(row.myBadge.icon, standing.state)
-            row.myBadge.tip = {
-                state = standing.state,
-                text = quest and H.StatusSentence(me, standing, id, true) or H.STATUS[standing.state].label,
-            }
-            row.text:SetWidth(listWidth - TEXT_LEFT - buttonSpace)
-            if isDone then
+            local tip
+            if todo then
+                tip = isDone and "You've finished this to-do." or "Your own to-do. Tick its steps as you go."
+            elseif quest then
+                tip = H.StatusSentence(me, standing, id, true)
+            else
+                tip = H.STATUS[standing.state].label
+            end
+            row.myBadge.tip = { state = standing.state, text = tip }
+            row.text:SetWidth(listWidth - textLeft - buttonSpace)
+            if todo then
+                row.text:SetText(("%s%d. %s%s"):format(isDone and DONE_COLOR or "", position, name,
+                    isDone and "|r" or ""))
+            elseif isDone then
                 row.text:SetText(("%s%d. [%s] %s|r"):format(DONE_COLOR, position,
                     (quest and quest.level and quest.level > 0) and quest.level or "?", name))
             else
-                row.text:SetText(("%d. %s%s %s"):format(position, PriorityTag(item),
+                row.text:SetText(("%d. %s %s"):format(position,
                     H.LevelTag(quest and quest.level, quest and quest.requiredLevel), name))
             end
 
-            -- Your group, as they stand right now; then the notes under it.
+            -- Your group, as they stand right now (quests only); then the notes.
             local hasParty = SetPartyLine(row, members, quest, standing)
-            local notes = Notes(item, quest, standing, sets.done)
+            local notes
+            if todo then
+                notes = ToDoNotes(item, isDone)
+            else
+                notes = Notes(item, quest, standing, sets.done)
+            end
             row.notes:ClearAllPoints()
             if hasParty then
                 row.notes:SetPoint("TOPLEFT", row.status, "BOTTOMLEFT", 0, -1)
             else
                 row.notes:SetPoint("TOPLEFT", row.text, "BOTTOMLEFT", 0, -2)
             end
-            row.notes:SetWidth(listWidth - TEXT_LEFT - buttonSpace)
+            row.notes:SetWidth(listWidth - textLeft - buttonSpace)
             row.notes:SetText(notes)
             row:Show()
 
@@ -908,7 +1107,9 @@ function UI.RenderMyList(resetScroll)
             if hasParty then
                 height = height + STATUS_HEIGHT
             end
-            height = height + math.max(NOTES_HEIGHT, math.ceil(row.notes:GetStringHeight()) + 4)
+            if notes ~= "" then
+                height = height + math.max(NOTES_HEIGHT, math.ceil(row.notes:GetStringHeight()) + 4)
+            end
             row:SetHeight(height)
             table.insert(page.visible, { id = id, top = y, height = height })
             y = y + height + 10 -- a little space between quests
@@ -923,9 +1124,10 @@ function UI.RenderMyList(resetScroll)
     if #list == 0 then
         y = ShowMessage("Nothing on My list yet.\n\nOpen a partner's tab and click the + beside a quest, "
             .. "or one of the \"Add all\" buttons. Or type in \"Find any quest\" above to add any quest "
-            .. "in the game. Quests you need to do first come along by themselves.", 0)
+            .. "in the game. Quests you need to do first come along by themselves.\n\n"
+            .. "Click \"New to-do\" to add something of your own, like a profession to level.", 0)
     elseif n == 0 then
-        y = ShowMessage("No quests with this priority. Right-click a quest to set its priority, or click All.", 0)
+        y = ShowMessage("Nothing with this priority. Click a flag to change a priority, or click All.", 0)
     end
 
     page.content:SetHeight(math.max(1, y))

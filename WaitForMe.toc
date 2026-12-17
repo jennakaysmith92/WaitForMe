@@ -27,4 +27,5 @@ Skin.lua
 UI.lua
 ListPage.lua
 MyListPage.lua
+ToDoEditor.lua
 InfoPanel.lua

@@ -773,6 +773,9 @@ function UI.ShowQuestInfo(id, status)
         Build()
     end
     UI.HideFilters() -- they share the spot beside the window
+    if UI.HideToDoEditor then
+        UI.HideToDoEditor()
+    end
     shownId, shownStatus = id, status
     panel:Show()
     ns.Try(Render, true)

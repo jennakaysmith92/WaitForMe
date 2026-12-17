@@ -189,8 +189,11 @@ local STATUS = {
     -- My list only: a party member we know nothing about yet.
     unknown   = { texture = "Interface\\Icons\\INV_Misc_QuestionMark", label = "Unknown",
                   short = "compare with them to see", trim = true, grey = true },
+    -- My list only: a to-do you made yourself, not finished yet.
+    todo      = { texture = "Interface\\Icons\\INV_Misc_Note_01", label = "Your own to-do",
+                  short = "one you made yourself", trim = true },
 }
-local STATUS_ORDER = { "done", "ready", "log", "available", "blocked", "unknown" }
+local STATUS_ORDER = { "done", "ready", "log", "available", "blocked", "unknown", "todo" }
 
 -- Shows a state's icon on a texture.
 local function SetStatusIcon(texture, state)
@@ -1308,6 +1311,9 @@ function UI.ToggleFilters()
     end
     if not filters:IsShown() and UI.HideQuestInfo then
         UI.HideQuestInfo() -- Filters and Info share the spot beside the window
+    end
+    if not filters:IsShown() and UI.HideToDoEditor then
+        UI.HideToDoEditor() -- and the to-do form
     end
     filters:SetShown(not filters:IsShown())
     UI.RefreshFilters()
