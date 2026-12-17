@@ -107,6 +107,7 @@ function UI.BuildListPage(f)
     end)
     search:HookScript("OnEnterPressed", search.ClearFocus)
     search:HookScript("OnEscapePressed", search.ClearFocus)
+    ns.Skin.AddClearButton(search)
     page.search = search
 
     -- "3 to share, 42 in the quest list"
@@ -190,7 +191,7 @@ local STATUS = {
     unknown   = { texture = "Interface\\Icons\\INV_Misc_QuestionMark", label = "Unknown",
                   short = "compare with them to see", trim = true, grey = true },
     -- My list only: a to-do you made yourself, not finished yet.
-    todo      = { texture = "Interface\\Icons\\INV_Misc_Note_01", label = "Your own to-do",
+    todo      = { texture = "Interface\\Icons\\INV_Misc_Note_01", label = "Your own task",
                   short = "one you made yourself", trim = true },
 }
 local STATUS_ORDER = { "done", "ready", "log", "available", "blocked", "unknown", "todo" }

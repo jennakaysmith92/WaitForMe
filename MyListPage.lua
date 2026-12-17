@@ -37,6 +37,7 @@ local function TextLeft()
 end
 
 local page
+local stepInput -- the "+ Add a step" box, built the first time it opens
 local drag -- the quest being dragged: { id, row, beforeID, afterID }
 
 ---------------------------------------------------------------------------
@@ -117,8 +118,7 @@ local function PriorityItems(item)
     local items = {}
     local current = ns.MyList.GetPriority(item)
     for _, priority in ipairs(ns.MyList.PRIORITIES) do
-        local label = "Priority: " .. (priority.color or "") .. priority.label
-            .. (priority.color and "|r" or "")
+        local label = "Priority: " .. priority.code .. priority.label .. "|r"
         if priority.key == current then
             label = label .. " " .. TICK
         end
@@ -143,7 +143,7 @@ function UI.BuildMyListPage(f)
     page.header:SetPoint("TOPLEFT", 18, -62)
     page.header:SetPoint("TOPRIGHT", -18, -62)
     page.header:SetJustifyH("LEFT")
-    page.header:SetText("Your quests and to-dos. Quests tick off by themselves when you turn them in.")
+    page.header:SetText("Search for any quest to add, or click \"+ Add your own\" for anything else.")
 
     -- "3 of 12 done"  [?]          [New to-do] [Hide flags] [Clear done] [Clear all]
     page.title = page:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -183,7 +183,7 @@ function UI.BuildMyListPage(f)
         end)
     end)
     page.clearAll:SetPoint("TOPRIGHT", -18, -84)
-    page.clearAll.tip = "Takes everything off My list, your own to-dos too. Click twice to be sure."
+    page.clearAll.tip = "Takes everything off My list, your own tasks too. Click twice to be sure."
     AddTip(page.clearAll)
 
     page.clearDone = UI.MakeButton(page, 78, "Clear done", function()
@@ -194,7 +194,7 @@ function UI.BuildMyListPage(f)
         UI.RefreshTabs()
     end)
     page.clearDone:SetPoint("RIGHT", page.clearAll, "LEFT", -4, 0)
-    page.clearDone.tip = "Takes the quests you've turned in and the to-dos you've finished off My list."
+    page.clearDone.tip = "Takes your own tasks that you've finished off My list."
     AddTip(page.clearDone)
 
     -- Shows or hides the flag column. The priorities stay; only the flags hide.
@@ -205,11 +205,11 @@ function UI.BuildMyListPage(f)
     page.flagsButton:SetPoint("RIGHT", page.clearDone, "LEFT", -4, 0)
     AddTip(page.flagsButton)
 
-    page.newToDo = UI.MakeButton(page, 80, "New to-do", function()
+    page.newToDo = UI.MakeButton(page, 104, "+ Add your own", function()
         UI.ShowToDoEditor()
     end, "accent")
     page.newToDo:SetPoint("RIGHT", page.flagsButton, "LEFT", -4, 0)
-    page.newToDo.tip = "Make your own to-do, like \"Leatherworking to 125\", with steps and a goal "
+    page.newToDo.tip = "Add something that isn't a quest, like \"Leatherworking to 115\", with steps to tick off and a goal "
         .. "the game can check for you."
     AddTip(page.newToDo)
 
@@ -249,7 +249,7 @@ function UI.BuildMyListPage(f)
     end
 
     -- Search: find any quest in the game and add it.
-    local search = ns.Skin.EditBox(page, 150, "Find any quest")
+    local search = ns.Skin.EditBox(page, 160, "Search quests to add")
     search:SetPoint("TOPRIGHT", -18, -113)
     search:HookScript("OnTextChanged", function()
         ns.Try(UI.RenderMyList, true)
@@ -259,6 +259,7 @@ function UI.BuildMyListPage(f)
         self:SetText("")
         self:ClearFocus()
     end)
+    ns.Skin.AddClearButton(search)
     page.search = search
 
     ns.Skin.Divider(page, 140, 10, 10)
@@ -286,6 +287,9 @@ function UI.BuildMyListPage(f)
 
     page:SetScript("OnHide", function()
         UI.HideMenu()
+        if stepInput then
+            stepInput:Hide()
+        end
     end)
     return page
 end
@@ -393,10 +397,78 @@ local function TickToDo(id, step)
     end
     if not wasDone and ns.MyList.IsDone(item) then
         local count, total = ns.MyList.Progress()
-        ns.Print("Done: %s (%d of %d on My list).", item.todo.title or "to-do", count, total)
+        ns.Print("Done: %s (%d of %d on My list).", item.todo.title or "task", count, total)
     end
     UI.RenderMyList()
     UI.RefreshTabs()
+end
+
+-- The little box that opens when you click "+ Add a step":
+--   Add a step to Leatherworking to 115              [x]
+--   [Get 40 hides                      ] [Add]
+-- Enter adds the step and keeps the box open for the next one.
+function UI.ShowStepInput(id)
+    local index = ns.MyList.Find(id)
+    local item = index and ns.MyList.Get()[index]
+    if not (item and item.todo) then
+        return
+    end
+    if not stepInput then
+        stepInput = CreateFrame("Frame", "WaitForMeStepInput", UIParent)
+        stepInput:SetSize(300, 64)
+        stepInput:SetFrameStrata("FULLSCREEN_DIALOG")
+        stepInput:SetClampedToScreen(true)
+        stepInput:EnableMouse(true)
+        ns.Skin.Panel(stepInput, ns.Skin.colors.panel)
+        tinsert(UISpecialFrames, "WaitForMeStepInput") -- Escape closes it
+        stepInput.title = stepInput:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        stepInput.title:SetPoint("TOPLEFT", 8, -8)
+        stepInput.title:SetPoint("RIGHT", -26, 0)
+        stepInput.title:SetJustifyH("LEFT")
+        stepInput.title:SetWordWrap(false)
+        ns.Skin.Color(stepInput.title, "accent")
+        local close = ns.Skin.CloseButton(stepInput)
+        close:SetPoint("TOPRIGHT", -3, -3)
+        stepInput.box = ns.Skin.EditBox(stepInput, 230, "Like \"Get 40 hides\"")
+        stepInput.box:SetMaxLetters(80)
+        stepInput.box:SetPoint("BOTTOMLEFT", 8, 8)
+        local function Add()
+            local cleaned = (stepInput.box:GetText() or ""):gsub("|", "/")
+            local text = strtrim(cleaned)
+            if text == "" then
+                return
+            end
+            if ns.MyList.AddStep(stepInput.id, text) then
+                stepInput.box:SetText("")
+            else
+                ns.Print("That's the most steps you can have (%d).", ns.MyList.MAX_STEPS)
+                stepInput:Hide()
+            end
+            UI.RenderMyList()
+            UI.RefreshTabs()
+        end
+        stepInput.box:HookScript("OnEnterPressed", function()
+            ns.Try(Add)
+        end)
+        stepInput.box:HookScript("OnEscapePressed", function()
+            stepInput:Hide()
+        end)
+        stepInput.add = UI.MakeButton(stepInput, 50, "Add", Add, "accent")
+        stepInput.add:SetPoint("LEFT", stepInput.box, "RIGHT", 4, 0)
+        stepInput:SetScript("OnHide", function(self)
+            self.box:ClearFocus()
+        end)
+    end
+    stepInput.id = id
+    stepInput.title:SetText("Add a step to " .. (item.todo.title or "your task"))
+    stepInput.box:SetText("")
+    -- Open just below the mouse.
+    local x, y = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale()
+    stepInput:ClearAllPoints()
+    stepInput:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale - 20, y / scale - 8)
+    stepInput:Show()
+    stepInput.box:SetFocus()
 end
 
 -- Returns row number i, making it if needed:
@@ -485,6 +557,10 @@ local function GetRow(i)
             GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
             GameTooltip:AddLine("Click to tick it off, or to untick it.", 1, 1, 1)
             GameTooltip:Show()
+        elseif link:match("^wfmaddstep:") then
+            GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+            GameTooltip:AddLine("Click to add a step, like \"Get 40 hides\".", 1, 1, 1)
+            GameTooltip:Show()
         end
     end)
     row:SetScript("OnHyperlinkLeave", function()
@@ -505,6 +581,11 @@ local function GetRow(i)
         todoID = link:match("^wfmcheck:(%w+)")
         if todoID then
             ns.Try(TickToDo, todoID)
+            return
+        end
+        todoID = link:match("^wfmaddstep:(%w+)")
+        if todoID then
+            ns.Try(UI.ShowStepInput, todoID)
         end
     end)
     -- Right-click for the menu; drag to move.
@@ -751,6 +832,10 @@ local function ToDoNotes(item, isDone)
         table.insert(lines, ("|Hwfmcheck:%s|h%s %s|h"):format(item.id,
             todo.checked and BOX_TICKED or BOX_EMPTY, text))
     end
+    -- "+ Add a step", to add one without opening the form.
+    if #steps < ns.MyList.MAX_STEPS then
+        table.insert(lines, ("|Hwfmaddstep:%s|h%s+ Add a step|r|h"):format(item.id, ns.Skin.AccentCode()))
+    end
     if #lines == 0 then
         return ""
     end
@@ -781,7 +866,7 @@ local function RowMenu(item, name, quest, standing)
         -- Priority: High / Normal / Low, with a tick on the current one.
         local items = PriorityItems(item)
         if item.todo then
-            table.insert(items, { label = "Edit to-do", action = function()
+            table.insert(items, { label = "Edit", action = function()
                 UI.ShowToDoEditor(id)
             end })
         end
@@ -933,9 +1018,22 @@ function UI.RenderMyList(resetScroll)
     end
 
     local sets = ns.Compare.MyQuestSets()
+    -- Quests you've already turned in come off the list (say, ones you finished
+    -- before this version, or while the window was closed).
+    local removed = ns.MyList.RemoveDoneQuests(sets.done)
+    if #removed > 0 then
+        ns.Print("Took %s off My list: you've turned %s in.", table.concat(removed, ", "),
+            #removed == 1 and "it" or "them")
+        UI.RefreshTabs()
+    end
     local list = ns.MyList.Get()
     local doneCount, total = ns.MyList.Progress(sets.done)
-    page.title:SetFormattedText("%d of %d done", doneCount, total)
+    -- "12 to do", or "12 to do · 2 done" with finished to-dos still on it.
+    if doneCount > 0 then
+        page.title:SetFormattedText("%d to do  ·  %d done", total - doneCount, doneCount)
+    else
+        page.title:SetFormattedText("%d to do", total)
+    end
     page.clearDone:SetEnabled(doneCount > 0)
     page.clearAll:SetEnabled(total > 0)
 
@@ -1008,7 +1106,7 @@ function UI.RenderMyList(resetScroll)
             local quest = not todo and ns.QuestData.Get(id) or nil
             local name, standing, isDone
             if todo then
-                name = todo.title or "To-do"
+                name = todo.title or "Task"
                 isDone = ns.MyList.IsDone(item, sets.done)
                 standing = { state = isDone and "done" or "todo" }
             else
@@ -1038,7 +1136,7 @@ function UI.RenderMyList(resetScroll)
             row.go:SetShown(canGo and quest ~= nil and not isDone)
             row.info:SetShown(quest ~= nil or todo ~= nil)
             row.info:SetText(todo and "Edit" or "Info")
-            row.info.tip = todo and "Change this to-do's name, goal or steps." or nil
+            row.info.tip = todo and "Change its name, goal or steps." or nil
             for _, button in ipairs({ row.info, row.go }) do
                 if button:IsShown() then
                     buttonSpace = buttonSpace + BUTTON_WIDTH + 2
@@ -1066,7 +1164,7 @@ function UI.RenderMyList(resetScroll)
             H.SetStatusIcon(row.myBadge.icon, standing.state)
             local tip
             if todo then
-                tip = isDone and "You've finished this to-do." or "Your own to-do. Tick its steps as you go."
+                tip = isDone and "You've finished this." or "Your own task. Tick its steps as you go."
             elseif quest then
                 tip = H.StatusSentence(me, standing, id, true)
             else
@@ -1123,9 +1221,9 @@ function UI.RenderMyList(resetScroll)
     -- Nothing to show: say why, and how to add quests.
     if #list == 0 then
         y = ShowMessage("Nothing on My list yet.\n\nOpen a partner's tab and click the + beside a quest, "
-            .. "or one of the \"Add all\" buttons. Or type in \"Find any quest\" above to add any quest "
+            .. "or one of the \"Add all\" buttons. Or type in \"Search quests to add\" above to add any quest "
             .. "in the game. Quests you need to do first come along by themselves.\n\n"
-            .. "Click \"New to-do\" to add something of your own, like a profession to level.", 0)
+            .. "Click \"+ Add your own\" for anything that isn't a quest, like leveling a profession.", 0)
     elseif n == 0 then
         y = ShowMessage("Nothing with this priority. Click a flag to change a priority, or click All.", 0)
     end

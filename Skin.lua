@@ -334,6 +334,34 @@ function Skin.EditBox(parent, width, placeholder)
     return box
 end
 
+-- Adds a small "×" inside the right end of a text box, shown while there's
+-- text in it. Clicking it empties the box (for search boxes).
+function Skin.AddClearButton(box)
+    box:SetTextInsets(6, 22, 0, 0) -- so typing doesn't run under the ×
+    local clear = CreateFrame("Button", nil, box)
+    clear:SetSize(18, 18)
+    clear:SetPoint("RIGHT", -2, 0)
+    local text = clear:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    text:SetPoint("CENTER", 0, 1)
+    text:SetText("×")
+    Skin.Color(text, "muted")
+    clear:SetScript("OnEnter", function()
+        Skin.Color(text, "text")
+    end)
+    clear:SetScript("OnLeave", function()
+        Skin.Color(text, "muted")
+    end)
+    clear:SetScript("OnClick", function()
+        box:SetText("")
+        box:ClearFocus()
+    end)
+    clear:Hide()
+    box:HookScript("OnTextChanged", function(self)
+        clear:SetShown(self:GetText() ~= "")
+    end)
+    return clear
+end
+
 ---------------------------------------------------------------------------
 -- Scrolling
 ---------------------------------------------------------------------------

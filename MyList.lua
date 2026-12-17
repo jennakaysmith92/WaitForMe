@@ -156,22 +156,27 @@ end
 -- Priorities
 ---------------------------------------------------------------------------
 
--- The priorities you can give a quest, highest first, each with its flag's
--- color. "normal" is the default; its flag is drawn faintly in the list.
+-- The priorities you can give a quest or to-do, highest first, each with its
+-- flag's color. "normal" is the default; its flag is drawn faintly in the list.
 MyList.PRIORITIES = {
-    { key = "high", label = "High", color = "|cffff5a4a", rgb = { 1, 0.35, 0.29 } },
-    { key = "normal", label = "Normal", rgb = { 0.85, 0.85, 0.85 } },
-    { key = "low", label = "Low", color = "|cff5aa0ff", rgb = { 0.35, 0.63, 1 } },
+    { key = "high", label = "High", code = "|cffff5a4a", rgb = { 1, 0.35, 0.29 } },
+    { key = "normal", label = "Normal", code = "|cffd9d9d9", rgb = { 0.85, 0.85, 0.85 } },
+    { key = "low", label = "Low", code = "|cff5aa0ff", rgb = { 0.35, 0.63, 1 } },
 }
 
--- The priority's entry above, by key.
-function MyList.PriorityInfo(key)
-    for _, priority in ipairs(MyList.PRIORITIES) do
+local function FindPriority(key)
+    for i, priority in ipairs(MyList.PRIORITIES) do
         if priority.key == key then
-            return priority
+            return i, priority
         end
     end
-    return MyList.PRIORITIES[2]
+    return nil
+end
+
+-- A priority by key ("normal" for anything else).
+function MyList.PriorityInfo(key)
+    local _, priority = FindPriority(key)
+    return priority or MyList.PRIORITIES[2]
 end
 
 -- Whether My list shows the flag column. For all your characters.
@@ -183,8 +188,12 @@ function MyList.SetFlagsShown(shown)
     WaitForMeDB.hideFlags = (not shown) or nil
 end
 
+-- An item's priority key; "normal" if it has none, or its priority was removed.
 function MyList.GetPriority(item)
-    return item.priority or "normal"
+    if item.priority and FindPriority(item.priority) then
+        return item.priority
+    end
+    return "normal"
 end
 
 function MyList.SetPriority(id, priority)
@@ -197,7 +206,11 @@ end
 -- Which priority My list is showing: "all" or a priority key. Per character.
 function MyList.GetFilter()
     WaitForMeDB.myListFilter = WaitForMeDB.myListFilter or {}
-    return WaitForMeDB.myListFilter[CharacterKey()] or "all"
+    local filter = WaitForMeDB.myListFilter[CharacterKey()] or "all"
+    if filter ~= "all" and not FindPriority(filter) then
+        return "all" -- that priority was removed
+    end
+    return filter
 end
 
 function MyList.SetFilter(filter)
@@ -214,6 +227,21 @@ function MyList.MoveTo(id, where)
     end
     local item = table.remove(list, index)
     table.insert(list, where == "top" and 1 or #list + 1, item)
+end
+
+-- Takes quests you've turned in off the list (by you; a partner turning one
+-- in doesn't count). Returns the names of the ones taken off.
+function MyList.RemoveDoneQuests(done)
+    done = done or ns.Compare.MyQuestSets().done
+    local list, removed = MyList.Get(), {}
+    for i = #list, 1, -1 do
+        local item = list[i]
+        if not item.todo and done[item.id] then
+            table.insert(removed, 1, ns.QuestData.GetName(item.id) or ("Quest " .. item.id))
+            table.remove(list, i)
+        end
+    end
+    return removed
 end
 
 -- Takes every finished quest and to-do off the list. Returns how many.
@@ -266,18 +294,78 @@ function MyList.IsToDo(item)
     return item.todo ~= nil
 end
 
--- Your rank in a skill ("Leatherworking"), and its current cap, or nil if you
--- don't have it. Only sees skills under open headings in your Skills tab.
+-- Profession names, to tell professions apart from weapon skills and
+-- languages when the game's headings aren't the ones we expect.
+local PROFESSION_NAMES = {
+    alchemy = true, blacksmithing = true, enchanting = true, engineering = true, herbalism = true,
+    leatherworking = true, mining = true, skinning = true, tailoring = true, jewelcrafting = true,
+    inscription = true, cooking = true, ["first aid"] = true, fishing = true,
+}
+
+-- Every skill the game tells us about: { { name, rank, maxRank, profession }, ... }.
+-- The game has two ways to ask, depending on the client, so we try both:
+--   GetProfessions: only professions, and it doesn't matter what's open
+--   GetSkillLineInfo: everything in your Skills tab, but not what's under a
+--                     heading you've closed there
+local function AllSkills()
+    local skills, seen = {}, {}
+    local function Add(name, rank, maxRank, profession)
+        if name and rank and not seen[name:lower()] then
+            seen[name:lower()] = true
+            table.insert(skills, { name = name, rank = rank, maxRank = maxRank or rank,
+                                   profession = profession })
+        end
+    end
+
+    if GetProfessions and GetProfessionInfo then
+        for _, index in pairs({ GetProfessions() }) do
+            if index then
+                local name, _, rank, maxRank = GetProfessionInfo(index)
+                Add(name, rank, maxRank, true)
+            end
+        end
+    end
+
+    if GetNumSkillLines and GetSkillLineInfo then
+        -- The headings professions sit under (English names as a fallback).
+        local headings = { ["professions"] = true, ["secondary skills"] = true }
+        for _, global in ipairs({ TRADE_SKILLS, SECONDARY_SKILLS }) do
+            if type(global) == "string" then
+                headings[global:gsub(":$", ""):lower()] = true
+            end
+        end
+        local inside = false
+        for i = 1, GetNumSkillLines() do
+            local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
+            if isHeader then
+                inside = name and headings[name:gsub(":$", ""):lower()] or false
+            elseif name then
+                Add(name, rank, maxRank, inside or PROFESSION_NAMES[name:lower()] or false)
+            end
+        end
+    end
+    return skills
+end
+
+-- Your rank in a skill ("Leatherworking"), and its current cap, or nil if the
+-- game doesn't show it. An exact name wins; otherwise the first skill whose
+-- name contains what you typed ("leather").
 function MyList.SkillRank(skill)
-    if not (GetNumSkillLines and skill) then
+    local wanted = strtrim((skill or "")):lower()
+    if wanted == "" then
         return nil
     end
-    local wanted = skill:lower()
-    for i = 1, GetNumSkillLines() do
-        local name, isHeader, _, rank, _, _, maxRank = GetSkillLineInfo(i)
-        if name and not isHeader and name:lower() == wanted then
-            return rank, maxRank
+    local partial
+    for _, found in ipairs(AllSkills()) do
+        local name = found.name:lower()
+        if name == wanted then
+            return found.rank, found.maxRank, found.name
+        elseif not partial and name:find(wanted, 1, true) then
+            partial = found
         end
+    end
+    if partial then
+        return partial.rank, partial.maxRank, partial.name
     end
     return nil
 end
@@ -285,26 +373,41 @@ end
 -- Your professions and secondary skills, for picking one: { "Cooking", ... }.
 function MyList.Professions()
     local found = {}
-    if not GetNumSkillLines then
-        return found
-    end
-    -- The headings the game uses for them (English names as a fallback).
-    local headings = { ["professions"] = true, ["secondary skills"] = true }
-    for _, global in ipairs({ TRADE_SKILLS, SECONDARY_SKILLS }) do
-        if type(global) == "string" then
-            headings[global:gsub(":$", ""):lower()] = true
-        end
-    end
-    local inside = false
-    for i = 1, GetNumSkillLines() do
-        local name, isHeader = GetSkillLineInfo(i)
-        if isHeader then
-            inside = name and headings[name:gsub(":$", ""):lower()] or false
-        elseif inside and name then
-            table.insert(found, name)
+    for _, skill in ipairs(AllSkills()) do
+        if skill.profession then
+            table.insert(found, skill.name)
         end
     end
     return found
+end
+
+-- For /wfm skills: what the game tells us about your skills, so a goal that
+-- says "not found" can be looked into.
+function MyList.PrintSkills()
+    ns.Print("What the game reports about your skills:")
+    print(("  GetProfessions: %s.  GetSkillLineInfo: %s."):format(
+        (GetProfessions and GetProfessionInfo) and "yes" or "no",
+        (GetNumSkillLines and GetSkillLineInfo) and "yes" or "no"))
+    if GetNumSkillLines and GetSkillLineInfo then
+        local closed = {}
+        for i = 1, GetNumSkillLines() do
+            local name, isHeader, isExpanded = GetSkillLineInfo(i)
+            if isHeader and not isExpanded then
+                table.insert(closed, name or "?")
+            end
+        end
+        if #closed > 0 then
+            print("  Closed headings in your Skills tab: " .. table.concat(closed, ", "))
+        end
+    end
+    local skills = AllSkills()
+    if #skills == 0 then
+        print("  No skills found.")
+    end
+    for _, skill in ipairs(skills) do
+        print(("  %s %d / %d%s"):format(skill.name, skill.rank, skill.maxRank,
+            skill.profession and " (profession)" or ""))
+    end
 end
 
 -- How many of an item you're carrying.
@@ -328,12 +431,13 @@ function MyList.GoalProgress(goal)
         local have = BagCount(goal)
         return have, target, ("%s in your bags: %d / %d"):format(goal.itemName or "Item", have, target)
     elseif goal.kind == "skill" then
-        local rank = MyList.SkillRank(goal.skill)
+        local rank, _, name = MyList.SkillRank(goal.skill)
         if not rank then
-            return 0, target, ("%s: not found. Learn it, or open its heading in your Skills tab."):format(
+            return 0, target, ("%s: the game isn't showing this skill. Open your Skills tab (K) and make "
+                .. "sure its heading is open, or type /wfm skills to see what the game reports."):format(
                 goal.skill or "Skill")
         end
-        return rank, target, ("%s %d / %d"):format(goal.skill, rank, target)
+        return rank, target, ("%s %d / %d"):format(name, rank, target)
     end
     return 0, target, ""
 end
@@ -402,6 +506,21 @@ function MyList.ToggleStep(id, n)
     end
 end
 
+-- Adds a step to the end of a to-do. Returns false if it already has as many
+-- as it can.
+function MyList.AddStep(id, text)
+    local todo = GetToDo(id)
+    if not todo then
+        return false
+    end
+    todo.steps = todo.steps or {}
+    if #todo.steps >= MyList.MAX_STEPS then
+        return false
+    end
+    table.insert(todo.steps, { text = text })
+    return true
+end
+
 -- Ticks or unticks a to-do that has no goal and no steps.
 function MyList.ToggleChecked(id)
     local todo = GetToDo(id)
@@ -422,7 +541,7 @@ local function CheckGoals()
                 changed = true
                 todo.reached = reached
                 if reached then
-                    ns.Print("Goal reached: %s.", todo.title or "your to-do")
+                    ns.Print("Goal reached: %s.", todo.title or "your task")
                 end
             end
         end
@@ -434,8 +553,8 @@ end
 -- Ticking off on turn-in
 ---------------------------------------------------------------------------
 
--- When you turn in a quest that's on My list, say so in chat. (The list itself
--- redraws with the rest of the window; see the events in UI.lua.)
+-- When you turn in a quest that's on My list, it comes off the list, and chat
+-- says so. (The list redraws with the rest of the window; see UI.lua.)
 local events = CreateFrame("Frame")
 events:RegisterEvent("QUEST_TURNED_IN")
 events:SetScript("OnEvent", function(_, _, questID)
@@ -447,9 +566,12 @@ events:SetScript("OnEvent", function(_, _, questID)
         ns.Try(function()
             local done = ns.Compare.MyQuestSets().done
             done[questID] = true
+            MyList.RemoveDoneQuests(done)
             local count, total = MyList.Progress(done)
-            ns.Print("Done: %s (%d of %d on My list).", ns.QuestData.GetName(questID) or "quest",
-                count, total)
+            ns.Print("Done: %s. Took it off My list (%d left).", ns.QuestData.GetName(questID) or "quest",
+                total - count)
+            ns.UI.RenderMyList()
+            ns.UI.RefreshTabs()
         end)
     end)
 end)

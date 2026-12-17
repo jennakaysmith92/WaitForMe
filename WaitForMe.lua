@@ -241,6 +241,7 @@ local function PrintHelp()
     print("  /wfm with <name> - compare with a group member by name")
     print("  /wfm last - show your saved compares")
     print("  /wfm cancel - stop a compare in progress")
+    print("  /wfm skills - list your skills as Wait For Me sees them")
 end
 
 ---------------------------------------------------------------------------
@@ -305,6 +306,8 @@ HandleSlash = function(msg)
         else
             ns.Comm.Cancel()
         end
+    elseif cmd == "skills" then
+        ns.MyList.PrintSkills()
     elseif cmd == "export" then
         -- Developer only (not in /wfm help): rebuilds our quest data from Questie.
         ns.Export.Run(rest)

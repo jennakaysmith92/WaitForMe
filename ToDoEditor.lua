@@ -15,6 +15,7 @@ local UI = ns.UI
 local PANEL_WIDTH = 330
 local CONTENT_WIDTH = 288
 local MAX_SKILL_CHIPS = 6
+local CONFIRM_TIME = 3 -- seconds Delete waits for the second click
 
 local panel   -- built the first time it opens
 local editing -- the id of the to-do being edited, or nil for a new one
@@ -192,11 +193,12 @@ local function UpdateLive()
         end
     elseif kind == "skill" then
         local skill = Clean(panel.skillBox:GetText())
-        local rank, maxRank = ns.MyList.SkillRank(skill)
+        local rank, maxRank, name = ns.MyList.SkillRank(skill)
         if rank then
-            panel.skillNote:SetFormattedText("You're at %d of %d now.", rank, maxRank or rank)
+            panel.skillNote:SetFormattedText("Found it: %s, you're at %d of %d now.", name, rank, maxRank or rank)
         elseif skill ~= "" then
-            panel.skillNote:SetText("You don't have that skill, or its heading is closed in your Skills tab.")
+            panel.skillNote:SetText("The game isn't showing that skill. Make sure its heading is open in your "
+                .. "Skills tab (K), or type /wfm skills to see what the game reports.")
         else
             panel.skillNote:SetText("")
         end
@@ -283,7 +285,7 @@ function Layout()
     panel.stepBox:SetShown(not full)
     panel.addStep:SetShown(not full)
     if full then
-        panel.stepsFull:SetFormattedText("That's the most steps a to-do can have (%d).", ns.MyList.MAX_STEPS)
+        panel.stepsFull:SetFormattedText("That's the most steps you can have (%d).", ns.MyList.MAX_STEPS)
         y = Place(panel.stepsFull, 0, y + 4, 4)
     else
         panel.stepsFull:Hide()
@@ -320,7 +322,7 @@ local function Save()
         title = NameFromGoal(goal) or ""
     end
     if title == "" then
-        panel.problem:SetText("Give your to-do a name.")
+        panel.problem:SetText("Give it a name.")
         return
     end
     -- A step still in the box counts too, so it isn't lost.
@@ -472,6 +474,35 @@ local function Build()
     end)
     panel.cancel:SetPoint("RIGHT", panel.save, "LEFT", -6, 0)
 
+    -- Delete (only when editing): takes it off My list for good. It asks for
+    -- a second click, so one slip doesn't lose it.
+    panel.delete = UI.MakeButton(panel, 80, "Delete", function(self)
+        if self.armedAt and GetTime() - self.armedAt < CONFIRM_TIME then
+            self.armedAt = nil
+            self:SetText("Delete")
+            local index = editing and ns.MyList.Find(editing)
+            local item = index and ns.MyList.Get()[index]
+            if item then
+                ns.MyList.Remove(editing)
+                ns.Print("Deleted %s.", item.todo and item.todo.title or "it")
+            end
+            panel:Hide()
+            UI.RenderMyList()
+            UI.RefreshTabs()
+            return
+        end
+        local armedAt = GetTime()
+        self.armedAt = armedAt
+        self:SetText("Click again")
+        C_Timer.After(CONFIRM_TIME, function()
+            if self.armedAt == armedAt then
+                self.armedAt = nil
+                self:SetText("Delete")
+            end
+        end)
+    end)
+    panel.delete:SetPoint("BOTTOMLEFT", 16, 12)
+
     -- Keep "You have 3" current while it's open.
     local sinceUpdate = 0
     panel:SetScript("OnUpdate", function(_, elapsed)
@@ -510,9 +541,12 @@ function UI.ShowToDoEditor(id)
         box:ClearFocus()
     end
     panel.problem:SetText("")
+    panel.delete:SetShown(todo ~= nil)
+    panel.delete.armedAt = nil
+    panel.delete:SetText("Delete")
 
     if todo then
-        panel.title:SetText("Edit to-do")
+        panel.title:SetText("Edit your own task")
         panel.titleBox:SetText(todo.title or "")
         for _, step in ipairs(todo.steps or {}) do
             table.insert(draft.steps, { text = step.text, done = step.done })
@@ -532,7 +566,7 @@ function UI.ShowToDoEditor(id)
             end
         end
     else
-        panel.title:SetText("New to-do")
+        panel.title:SetText("Add your own")
         panel.levelBox:SetText(tostring(math.min(60, (UnitLevel("player") or 1) + 1)))
         panel.countBox:SetText("1")
     end
